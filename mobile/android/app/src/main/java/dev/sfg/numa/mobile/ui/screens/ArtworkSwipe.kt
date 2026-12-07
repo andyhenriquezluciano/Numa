@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,13 +43,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.sfg.numa.mobile.model.PlaybackSnapshot
 import dev.sfg.numa.mobile.model.Track
+import dev.sfg.numa.mobile.artwork.trackArtworkFallbackUrl
 import dev.sfg.numa.mobile.ui.components.RemoteArtwork
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -63,72 +67,109 @@ class ArtworkSwipe internal constructor(private val scope: CoroutineScope) {
     private val settle = Animatable(0f)
     private var dragOffset by mutableFloatStateOf(0f)
     private var dragging by mutableStateOf(false)
+    private var settleJob: Job? = null
 
     /** Set between a committed fling and the queue catching up, so the card skips its own fade. */
     var handingOff by mutableStateOf(false)
         private set
+    private var departingTrackId: String? = null
+    private var departingQueueIndex = -1
 
     /** Cover width plus the gap to its neighbour: where a committed skip parks the cover. */
     var span by mutableFloatStateOf(1f)
     var flingVelocity = 1f
 
     /** Read from graphicsLayer only, or the whole player recomposes per pointer event. */
-    val offset: Float get() = if (dragging) dragOffset else settle.value
+    private val offset: Float get() = if (dragging) dragOffset else settle.value
+    val atRest: Boolean get() = !dragging && !handingOff && !settle.isRunning && abs(offset) < 0.5f
+
+    // The replacement cover starts centered even if the effect that resets the gesture
+    // has not run yet.
+    fun offsetFor(trackId: String, queueIndex: Int? = null): Float {
+        val isDepartingTrack = trackId == departingTrackId &&
+            (queueIndex == null || queueIndex == departingQueueIndex)
+        return if (handingOff && !isDepartingTrack) 0f else offset
+    }
 
     fun drag(delta: Float, hasPrevious: Boolean, hasNext: Boolean) {
+        if (!dragging) return
         val next = dragOffset + delta
         // Rubber-band towards a missing neighbour; there is nothing to skip to.
         val blocked = (next > 0 && !hasPrevious) || (next < 0 && !hasNext)
-        dragOffset = if (blocked) dragOffset + delta * EDGE_RESISTANCE else next
+        dragOffset = (if (blocked) dragOffset + delta * EDGE_RESISTANCE else next).coerceIn(-span, span)
     }
 
     fun start() {
+        if (handingOff) return
+        settleJob?.cancel()
         dragOffset = settle.value
         dragging = true
     }
 
-    fun stop(velocity: Float, hasPrevious: Boolean, hasNext: Boolean, onPrevious: () -> Unit, onNext: () -> Unit) {
+    fun stop(
+        velocity: Float,
+        trackId: String,
+        queueIndex: Int,
+        hasPrevious: Boolean,
+        hasNext: Boolean,
+        onPrevious: () -> Unit,
+        onNext: () -> Unit,
+    ) {
+        if (!dragging) return
         val travelled = dragOffset
         val direction = when {
             travelled < -span * COMMIT_FRACTION || velocity < -flingVelocity -> -1f
             travelled > span * COMMIT_FRACTION || velocity > flingVelocity -> 1f
             else -> 0f
         }.let { if ((it < 0 && !hasNext) || (it > 0 && !hasPrevious)) 0f else it }
-        scope.launch {
+        settleJob = scope.launch {
             settle.snapTo(travelled)
             dragging = false
             if (direction == 0f) {
                 settle.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
                 return@launch
             }
-            settle.animateTo(direction * span, tween(200))
+            val destination = direction * span
+            val remaining = (abs(destination - travelled) / span).coerceIn(0f, 1f)
+            if (remaining > 0f) {
+                settle.animateTo(destination, tween((200 * remaining).toInt().coerceAtLeast(60)))
+            }
+            departingTrackId = trackId
+            departingQueueIndex = queueIndex
             handingOff = true
             if (direction < 0) onNext() else onPrevious()
             // A skip the engine refuses must not leave the cover parked off-screen.
             delay(HANDOFF_TIMEOUT_MS)
-            if (handingOff) land()
+            if (handingOff) resetOffset()
         }
     }
 
     /** The queue has moved and the neighbour on screen is the current track, so recentre. */
     suspend fun land() {
+        settleJob?.cancel()
+        resetOffset()
+    }
+
+    private suspend fun resetOffset() {
         settle.snapTo(0f)
         handingOff = false
     }
 }
 
 @Composable
-internal fun rememberArtworkSwipe(trackId: String?): ArtworkSwipe {
+internal fun rememberArtworkSwipe(trackId: String?, queueIndex: Int): ArtworkSwipe {
     val scope = rememberCoroutineScope()
     val swipe = remember { ArtworkSwipe(scope) }
     swipe.flingVelocity = with(LocalDensity.current) { 900.dp.toPx() }
-    LaunchedEffect(trackId) { if (swipe.handingOff) swipe.land() }
+    LaunchedEffect(trackId, queueIndex) { if (swipe.handingOff) swipe.land() }
     return swipe
 }
 
 @Composable
 internal fun Modifier.artworkSwipe(
     swipe: ArtworkSwipe,
+    trackId: String,
+    queueIndex: Int,
     enabled: Boolean,
     hasPrevious: Boolean,
     hasNext: Boolean,
@@ -138,7 +179,9 @@ internal fun Modifier.artworkSwipe(
     orientation = Orientation.Horizontal,
     state = rememberDraggableState { delta -> swipe.drag(delta, hasPrevious, hasNext) },
     onDragStarted = { swipe.start() },
-    onDragStopped = { velocity -> swipe.stop(velocity, hasPrevious, hasNext, onPrevious, onNext) },
+    onDragStopped = { velocity ->
+        swipe.stop(velocity, trackId, queueIndex, hasPrevious, hasNext, onPrevious, onNext)
+    },
 )
 
 /** Queue neighbours of the visible track, for the covers waiting either side of it. */
@@ -155,12 +198,24 @@ internal fun PlaybackSnapshot.neighbours(): Pair<Track?, Track?> {
 @Composable
 internal fun SwipeableCover(
     swipe: ArtworkSwipe,
+    current: Track,
+    queueIndex: Int,
     previous: Track?,
     next: Track?,
+    fallbackArtwork: Painter?,
+    onCurrentArtworkReady: ((Painter) -> Unit)?,
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    content: @Composable (loadingArtwork: Painter?, onArtworkReady: (Painter) -> Unit) -> Unit,
 ) {
     val gap = with(LocalDensity.current) { NEIGHBOUR_GAP.toPx() }
+    val decoded = remember { mutableStateMapOf<Track, Painter>() }
+    var lastVisible by remember { mutableStateOf<Painter?>(null) }
+    val currentArtwork = decoded[current]
+    LaunchedEffect(current, previous, next) {
+        decoded.keys.retainAll(setOfNotNull(current, previous, next))
+        // A cached neighbour may become visible before its new image request completes.
+        decoded[current]?.let { lastVisible = it }
+    }
     Box(modifier.onSizeChanged { swipe.span = it.width + gap }) {
         listOf(previous to -1f, next to 1f).forEach { (track, side) ->
             if (track == null) return@forEach
@@ -168,10 +223,11 @@ internal fun SwipeableCover(
                 Modifier
                     .matchParentSize()
                     .graphicsLayer {
-                        val shift = swipe.offset + side * (size.width + gap)
+                        val offset = swipe.offsetFor(current.id, queueIndex)
+                        val shift = offset + side * (size.width + gap)
                         translationX = shift
-                        // Skip the layer entirely while it sits off-screen at rest.
-                        alpha = if (abs(swipe.offset) < 0.5f) 0f else 1f
+                        // The neighbour on the opposite side stays outside the visible gesture.
+                        alpha = if (offset * side < -0.5f) 1f else 0f
                         val distance = (abs(shift) / (size.width + gap)).coerceIn(0f, 1f)
                         scaleX = 1f - NEIGHBOUR_SHRINK * distance
                         scaleY = scaleX
@@ -180,20 +236,30 @@ internal fun SwipeableCover(
             ) {
                 RemoteArtwork(
                     url = track.artworkUrl,
+                    fallbackUrl = trackArtworkFallbackUrl(track),
                     description = uiText("Artwork for ${track.title}", "Carátula de ${track.title}"),
                     modifier = Modifier.matchParentSize(),
+                    loadingArtwork = decoded[track] ?: currentArtwork ?: lastVisible ?: fallbackArtwork,
+                    onArtworkReady = { decoded[track] = it },
                 )
             }
         }
         Box(
             Modifier.graphicsLayer {
-                translationX = swipe.offset
-                val distance = (abs(swipe.offset) / (size.width + gap)).coerceIn(0f, 1f)
+                val offset = swipe.offsetFor(current.id, queueIndex)
+                translationX = offset
+                val distance = (abs(offset) / (size.width + gap)).coerceIn(0f, 1f)
                 scaleX = 1f - NEIGHBOUR_SHRINK * distance
                 scaleY = scaleX
-                rotationZ = sign(swipe.offset) * TILT_DEGREES * distance
+                rotationZ = sign(offset) * TILT_DEGREES * distance
             },
-        ) { content() }
+        ) {
+            content(currentArtwork ?: lastVisible ?: fallbackArtwork) {
+                decoded[current] = it
+                lastVisible = it
+                onCurrentArtworkReady?.invoke(it)
+            }
+        }
     }
 }
 

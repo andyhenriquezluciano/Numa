@@ -130,6 +130,9 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
     val artistImages: StateFlow<ArtistImages?> = details.artistImages
     val library: StateFlow<LibrarySnapshot> = graph.library.library
     val libraryLoading = graph.library.loading
+    internal val localMetrics = graph.accountSync.localMetrics
+    internal val canResetLocalMetrics = graph.accountSync.canResetLocalMetrics
+    internal val canResetSharedMetrics = graph.accountSync.canResetSharedMetrics
     /** Songs and playlists kept on this phone, and the one place that edits them. */
     val localLibrary = graph.localLibrary
     val localSnapshot: StateFlow<dev.sfg.numa.mobile.local.LocalSnapshot> = graph.localLibrary.library
@@ -253,7 +256,6 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
                 resetHome()
             }
         }
-        refreshCacheSize()
         observeNetworkState()
         searcher.observe()
         playbackTargets.observe()
@@ -298,6 +300,23 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSearchHistory() = graph.settings.clearSearchHistory()
     fun removeSearchHistoryItem(query: String) = graph.settings.removeSearchHistoryItem(query)
     fun selectLibraryFilter(filter: LibraryFilter) { mutableLibraryFilter.value = filter }
+
+    internal fun resetMetrics() {
+        viewModelScope.launch {
+            try {
+                if (graph.accountSync.resetMetrics()) showWarning(dev.sfg.numa.mobile.ui.text.uiText(
+                    "Stats will reset when your NÜMA account syncs.",
+                    "Las estadísticas se reiniciarán al sincronizar tu cuenta de NÜMA.",
+                ))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                showWarning(dev.sfg.numa.mobile.ui.text.uiText(
+                    "Couldn't reset listening stats.", "No se pudieron reiniciar las estadísticas.",
+                ))
+            }
+        }
+    }
 
     fun openDetail(id: String) = details.load(id, detailSeed(id), preserveContent = false)
 

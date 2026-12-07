@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameMillis
 import dev.sfg.numa.mobile.model.PlaybackClock
 import dev.sfg.numa.mobile.model.PlaybackSnapshot
@@ -101,8 +102,8 @@ class PlayerPresentation internal constructor(
 /**
  * Projects [playback] through [marker] without subscribing the caller to the clock.
  *
- * Identity only changes at the audible handoff, so the derived states below recompute every
- * tick but notify readers only when the answer actually differs.
+ * Outside a mix, only the playhead subscribes to the clock. During a mix, the
+ * identity updates at the audible handoff and progress follows the clock.
  */
 @Composable
 fun rememberPlayerPresentation(
@@ -113,12 +114,19 @@ fun rememberPlayerPresentation(
     val latestPlayback = rememberUpdatedState(playback)
     val latestMarker = rememberUpdatedState(marker)
     return remember(clock) {
-        val identity = derivedStateOf {
-            val presented = transitionPresentation(latestPlayback.value.withClock(clock.value), latestMarker.value)
-            TransitionPresentation(presented.playback.withoutClock(), 0f, presented.incomingDominant)
+        val identity = derivedStateOf(structuralEqualityPolicy()) {
+            val state = latestPlayback.value
+            val mix = latestMarker.value
+            if (mix == null) {
+                TransitionPresentation(state.withoutClock(), 0f, incomingDominant = false)
+            } else {
+                val presented = transitionPresentation(state.withClock(clock.value), mix)
+                TransitionPresentation(presented.playback.withoutClock(), 0f, presented.incomingDominant)
+            }
         }
-        val progress = derivedStateOf {
-            transitionProgress(latestPlayback.value.withClock(clock.value), latestMarker.value)
+        val progress = derivedStateOf(structuralEqualityPolicy()) {
+            val mix = latestMarker.value
+            if (mix == null) 0f else transitionProgress(latestPlayback.value.withClock(clock.value), mix)
         }
         PlayerPresentation(identity, progress, PlayerClock(latestPlayback, clock, latestMarker))
     }

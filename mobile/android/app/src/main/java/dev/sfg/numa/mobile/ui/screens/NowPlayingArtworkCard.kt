@@ -19,6 +19,8 @@
 
 package dev.sfg.numa.mobile.ui.screens
 
+import androidx.compose.ui.graphics.painter.Painter
+
 import dev.sfg.numa.mobile.ui.text.uiText
 
 import androidx.compose.animation.AnimatedContent
@@ -31,8 +33,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -81,6 +81,8 @@ fun NowPlayingArtworkCard(
     onArtworkBounds: ((Rect) -> Unit)? = null,
     /** The swipe already carried the new cover into place, so a second fade would be a stutter. */
     instantTrackChange: Boolean = false,
+    loadingArtwork: Painter? = null,
+    onArtworkReady: ((Painter) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val progress = transitionProgress.coerceIn(0f, 1f)
@@ -218,49 +220,48 @@ fun NowPlayingArtworkCard(
             }
         }
     } else {
-        // Standard single-deck state (outside of transition, or during manual skip)
-        AnimatedContent(
-            targetState = track,
-            contentKey = { it.id },
-            transitionSpec = {
-                if (instantTrackChange) {
-                    EnterTransition.None togetherWith ExitTransition.None
-                } else {
-                    (fadeIn(tween(420)) + scaleIn(initialScale = 0.98f, animationSpec = tween(420, easing = FastOutSlowInEasing)))
-                        .togetherWith(fadeOut(tween(420)) + scaleOut(targetScale = 1.02f, animationSpec = tween(420, easing = FastOutSlowInEasing)))
-                }
-            },
-            label = "NowPlayingArtworkCardTransition",
-            modifier = modifier,
-        ) { currentTrack ->
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .aspectRatio(1f)
-                    .onGloballyPositioned { onArtworkBounds?.invoke(it.boundsInRoot()) }
-                    .shadow(
-                        elevation = 24.dp,
-                        shape = RoundedCornerShape(22.dp),
-                        spotColor = Color.Black.copy(alpha = 0.65f),
-                        ambientColor = Color.Black.copy(alpha = 0.35f),
-                    )
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xFF181A1B)),
-                contentAlignment = Alignment.Center,
-            ) {
+        // Keep the shadow, clipping and motion surface attached to one card while its still
+        // image changes. Two full-size cards and video surfaces would compete at the handoff.
+        val shape = RoundedCornerShape(22.dp)
+        Box(
+            modifier = modifier
+                .fillMaxHeight()
+                .aspectRatio(1f)
+                .onGloballyPositioned { onArtworkBounds?.invoke(it.boundsInRoot()) }
+                .shadow(
+                    elevation = 24.dp,
+                    shape = shape,
+                    spotColor = Color.Black.copy(alpha = 0.65f),
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                )
+                .clip(shape)
+                .background(Color(0xFF181A1B)),
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = track,
+                contentKey = { it.id },
+                transitionSpec = {
+                    if (instantTrackChange) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(1, delayMillis = 240))
+                    }
+                },
+                label = "NowPlayingArtworkCardTransition",
+                modifier = Modifier.fillMaxSize(),
+            ) { currentTrack ->
                 RemoteArtwork(
                     url = currentTrack.artworkUrl,
                     fallbackUrl = dev.sfg.numa.mobile.artwork.trackArtworkFallbackUrl(currentTrack),
                     description = uiText("Artwork for ${currentTrack.title}", "Carátula de ${currentTrack.title}"),
                     modifier = Modifier.fillMaxSize(),
-                )
-                SquareAnimatedArtwork(
-                    track = currentTrack,
-                    // Preserve the departing frame while fading, but only play the current cover.
-                    enabled = animatedArtworkEnabled,
-                    isPlaying = isPlaying && currentTrack.id == track.id,
+                    loadingArtwork = loadingArtwork.takeIf { currentTrack.id == track.id },
+                    onArtworkReady = onArtworkReady.takeIf { currentTrack.id == track.id },
                 )
             }
+            SquareAnimatedArtwork(track = track, enabled = animatedArtworkEnabled, isPlaying = isPlaying)
         }
     }
 }

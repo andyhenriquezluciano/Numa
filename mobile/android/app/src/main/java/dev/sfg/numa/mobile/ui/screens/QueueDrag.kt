@@ -32,7 +32,7 @@ internal fun rememberQueueDrag(
     var initialIndex by remember { mutableIntStateOf(-1) }
     val scope = rememberCoroutineScope()
     fun updateTarget() {
-        target = list.layoutInfo.visibleItemsInfo.filter { it.key.toString().startsWith("upcoming:") }
+        target = list.layoutInfo.visibleItemsInfo.asSequence().filter { it.key.toString().startsWith("upcoming:") }
             .minByOrNull { kotlin.math.abs(pointerY - (it.offset + it.size / 2f)) }?.key?.toString()
     }
     val modifier = Modifier.pointerInput(list) {
@@ -96,10 +96,11 @@ internal fun rememberQueueDrag(
     }
     return QueueDragHandle(modifier, source != null) { key ->
         Modifier.zIndex(if (source == key) 1f else 0f).graphicsLayer {
-            val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
-            translationY = if (source == key && row != null) pointerY - grabOffset - row.offset else 0f
-            alpha = if (source == key) 0.8f else 1f
-            scaleX = if (source == key) 1.02f else 1f
+            val dragging = source == key
+            val row = if (dragging) list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } else null
+            translationY = if (row != null) pointerY - grabOffset - row.offset else 0f
+            alpha = if (dragging) 0.8f else 1f
+            scaleX = if (dragging) 1.02f else 1f
             scaleY = scaleX
         }
     }

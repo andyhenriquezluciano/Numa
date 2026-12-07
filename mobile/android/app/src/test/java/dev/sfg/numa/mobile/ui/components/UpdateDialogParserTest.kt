@@ -99,6 +99,40 @@ class UpdateDialogParserTest {
     }
 
     @Test
+    fun keepsOnlyAndroidNotesFromCombinedRelease() {
+        val sections = androidReleaseNoteSections(
+            """
+            [Descargar Setup para Windows](https://example.com/Numa.exe) · [Descargar APK para Android](https://example.com/Numa.apk)
+
+            ## Windows
+            - Cambio del instalador
+
+            ## Android
+            - Mejora del reproductor
+            - Ajuste de la cola
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("Android"), sections.map { it.title })
+        assertEquals(listOf("Mejora del reproductor", "Ajuste de la cola"), sections.single().items)
+    }
+
+    @Test
+    fun keepsLegacyAndroidBulletsWithoutAGenericHeading() {
+        val sections = androidReleaseNoteSections(
+            """
+            [Descargar APK para Android](https://example.com/Numa.apk)
+
+            - Mejora del reproductor
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("Mejora del reproductor"), sections.single().items)
+        assertTrue(isGenericReleaseNoteTitle(sections.single().title))
+        assertTrue(isGenericReleaseNoteTitle("Novedades"))
+    }
+
+    @Test
     fun categorizesSecurityAndOtherSections() {
         assertEquals(ReleaseNoteCategory.SECURITY, categorizeSection("Security Updates"))
         assertEquals(ReleaseNoteCategory.NEW, categorizeSection("Added features"))

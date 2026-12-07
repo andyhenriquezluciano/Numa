@@ -123,10 +123,7 @@ fun PlayerControlStack(
     )
     gap(PlayerTransportGap)
     PlayerTransportControls(
-        isPlaying = playback.isPlaying,
-        status = playback.status,
-        shuffle = playback.shuffle,
-        repeatMode = playback.repeatMode,
+        playback = playback,
         localControls = canControl,
         onToggle = onToggle,
         onPrevious = onPrevious,

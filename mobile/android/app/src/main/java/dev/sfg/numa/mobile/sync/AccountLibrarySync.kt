@@ -22,9 +22,41 @@ class AccountLibrarySync(context: Context, private val graph: NumaGraph) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val mutable = MutableStateFlow(AccountSyncState())
     private val metricWake = Channel<Unit>(Channel.CONFLATED)
+    private val mutableLocalMetrics = MutableStateFlow(journalResult.getOrNull()?.localMetrics())
+    private var localMetricsResetAtMs: Long? = null
+    private var sharedMetricsResetAtMs: Long? = null
+    private val mutableMetricsResetOwner = MutableStateFlow(journalResult.getOrNull()
+        ?.takeIf { it.supportsMetricsReset() }?.owner.orEmpty())
+    internal val localMetrics = mutableLocalMetrics.asStateFlow()
+    internal val canResetLocalMetrics = journalResult.isSuccess
+    internal val canResetSharedMetrics = combine(account.state, mutableMetricsResetOwner) { session, owner ->
+        owner.isNotBlank() && session.userId == owner
+    }
     private val manualRequested = java.util.concurrent.atomic.AtomicBoolean(false)
     val state = mutable.asStateFlow()
     fun retry() { wake.trySend(Unit) }
+    internal suspend fun resetMetrics(): Boolean {
+        val owner = account.state.value.userId
+        var shared = false
+        graph.library.transformSync { current ->
+            check(account.state.value.userId == owner) { "La cuenta cambió." }
+            if (owner.isNotBlank() && mutableMetricsResetOwner.value == owner) {
+                check(journal.owner == owner) { "La cuenta aún se está preparando." }
+                journal.queueMetricsReset()
+                shared = true
+            } else {
+                val resetAtMs = System.nanoTime() / 1_000_000L
+                mutableLocalMetrics.value = journal.resetLocalMetrics()
+                localMetricsResetAtMs = resetAtMs
+            }
+            current
+        }
+        if (shared) {
+            manualRequested.set(true)
+            retry()
+        }
+        return shared
+    }
     fun syncNow() {
         if (!account.state.value.signedIn || mutable.value.busy) return
         mutable.update { it.copy(busy = true, failed = false, message = "Sincronización solicitada…") }
@@ -39,11 +71,16 @@ class AccountLibrarySync(context: Context, private val graph: NumaGraph) {
 
     private fun start() {
         graph.library.onManualRestore = { runCatching { journal.migrate() }; retry() }
-        graph.library.onLocalListen = { track, ms, listen ->
-            runCatching { journal.record(track.id, ms, listen) }.onFailure {
-                mutable.value = AccountSyncState(message = "No se pudo guardar el registro de sincronización.", failed = true)
+        graph.library.onLocalListen = { track, ms, listen, sampledAtMs ->
+            val sharedMs = sharedMetricsResetAtMs?.let { (sampledAtMs - it).coerceIn(0L, ms) } ?: ms
+            val localMs = localMetricsResetAtMs?.let { (sampledAtMs - it).coerceIn(0L, sharedMs) } ?: sharedMs
+            if (listen || sharedMs > 0) {
+                runCatching { mutableLocalMetrics.value = journal.record(track.id, sharedMs, listen, localMs) }.onFailure {
+                    mutable.value = AccountSyncState(message = "No se pudo guardar el registro de sincronización.", failed = true)
+                }
+                metricWake.trySend(Unit)
             }
-            metricWake.trySend(Unit)
+            sharedMs
         }
         graph.applicationScope.launch {
             for (ignored in metricWake) {
@@ -79,7 +116,14 @@ class AccountLibrarySync(context: Context, private val graph: NumaGraph) {
                 val previous = journal.owner
                 try {
                     graph.library.transformSync { local ->
-                        if (account.state.value.userId != owner) local else journal.bind(owner, local)
+                        if (account.state.value.userId != owner) local else journal.bind(owner, local).also {
+                            mutableMetricsResetOwner.value = owner.takeIf { journal.supportsMetricsReset() }.orEmpty()
+                            mutableLocalMetrics.value = journal.localMetrics()
+                            if (previous.isNotBlank() && previous != owner) {
+                                localMetricsResetAtMs = null
+                                sharedMetricsResetAtMs = null
+                            }
+                        }
                     }
                     covers.bind(previous.takeIf { it.isNotBlank() }?.let(journal::accountDirectory), journal.accountDirectory(owner),
                         previous.isNotBlank() && previous != owner)
@@ -125,30 +169,55 @@ class AccountLibrarySync(context: Context, private val graph: NumaGraph) {
     private suspend fun synchronize(owner: String) {
         var counters = SyncCounters()
         var migration = 0L
-        val sent = graph.library.transformSync { current -> counters = journal.counters(); migration = journal.migrationVersion(); current }
+        var resetAt = 0L
+        var pendingReset = ""
+        val sent = graph.library.transformSync { current ->
+            counters = journal.counters()
+            migration = journal.migrationVersion()
+            resetAt = journal.metricsResetAt()
+            pendingReset = journal.pendingMetricsReset()
+            current
+        }
         val base = journal.base()
         val local = LibraryBackupCodec.encode(sent).apply { remove("version") }
         val sentStyles = covers.styles(base.optJSONObject("coverStyles") ?: JSONObject()); val sentAutomatic = covers.automaticJson()
         local.put("coverStyles", sentStyles).put("automaticCovers", sentAutomatic)
-        val response = if (canonicalSyncJson(local) == canonicalSyncJson(base) && counters == journal.acknowledged() && !journal.migrationPending()) {
-            JSONObject(transport.exchange("/sync/library").toString(Charsets.UTF_8)).getJSONObject("library")
+        val packet = if (pendingReset.isEmpty() && canonicalSyncJson(local) == canonicalSyncJson(base) &&
+            counters == journal.acknowledged() && !journal.migrationPending()) {
+            JSONObject(transport.exchange("/sync/library").toString(Charsets.UTF_8))
         } else {
             val request = JSONObject().put("client", journal.client).put("seq", journal.sequence()).put("base", base)
                 .put("local", local).put("counters", counters.json())
-                .put("migrateLegacy", journal.migrationPending())
-            JSONObject(transport.exchange("/sync/library", request.toString().toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8)).getJSONObject("library")
+                .put("migrateLegacy", journal.migrationPending()).put("metricsResetAt", resetAt)
+            if (pendingReset.isNotEmpty()) request.put("resetMetrics", pendingReset)
+            JSONObject(transport.exchange("/sync/library", request.toString().toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8))
         }
         currentCoroutineContext().ensureActive()
         if (account.state.value.userId != owner) return
+        val resetApplied = packet.optString("resetApplied")
+        check(pendingReset.isEmpty() || resetApplied == pendingReset) {
+            "El servicio no confirmó el reinicio de estadísticas."
+        }
+        val response = packet.getJSONObject("library")
+        val remoteResetAt = packet.optLong("metricsResetAt")
         val remote = LibraryBackupCodec.decode(response)
         covers.apply(sentStyles, response.optJSONObject("coverStyles") ?: JSONObject(), sentAutomatic,
             response.optJSONObject("automaticCovers") ?: JSONObject())
         currentCoroutineContext().ensureActive()
         graph.library.transformSync { current ->
             if (account.state.value.userId != owner || journal.owner != owner) current else {
-                journal.counters().delta(counters).applyTo(reconcileLibrary(sent, current, remote)).also {
-                    journal.complete(response, it, counters, migration)
+                val resetReceived = remoteResetAt > journal.metricsResetAt()
+                val reconciled = reconcileLibrary(sent, current, remote)
+                val merged = if (resetReceived) reconciled else journal.counters().delta(counters).applyTo(reconciled)
+                val resetSupported = packet.has("metricsResetAt")
+                journal.complete(response, merged, counters, migration, remoteResetAt, resetApplied, resetSupported)
+                mutableMetricsResetOwner.value = owner.takeIf { resetSupported }.orEmpty()
+                if (resetReceived) {
+                    sharedMetricsResetAtMs = System.nanoTime() / 1_000_000L
+                    localMetricsResetAtMs = null
+                    mutableLocalMetrics.value = null
                 }
+                merged
             }
         }
     }

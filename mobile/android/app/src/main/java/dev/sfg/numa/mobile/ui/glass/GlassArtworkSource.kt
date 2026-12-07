@@ -44,6 +44,13 @@ internal fun Modifier.glassArtworkSource(priority: Int = 10): Modifier = compose
     onGloballyPositioned {
         source.bounds = Rect(it.positionOnScreen(), Size(it.size.width.toFloat(), it.size.height.toFloat()))
     }.drawWithContent {
+        // The player's normal transport uses translucent controls, not live blur.
+        // Menus still capture the full scene, including the directly drawn backdrop.
+        if (scene.snapshotOnly && scene.artworkConsumers == 0) {
+            source.recorded = false
+            drawContent()
+            return@drawWithContent
+        }
         full.record { this@drawWithContent.drawContent() }
         drawLayer(full)
         val radius = DesktopGlass.BlurRadius.toPx() / source.scale
@@ -54,9 +61,12 @@ internal fun Modifier.glassArtworkSource(priority: Int = 10): Modifier = compose
             ).asComposeRenderEffect()
             source.blurRadius = radius
         }
-        sample.record(IntSize(ceil(size.width / source.scale).toInt().coerceAtLeast(1),
-            ceil(size.height / source.scale).toInt().coerceAtLeast(1))) {
-            scale(1f / source.scale, pivot = Offset.Zero) { drawLayer(full) }
+        val sampleSize = IntSize(ceil(size.width / source.scale).toInt().coerceAtLeast(1),
+            ceil(size.height / source.scale).toInt().coerceAtLeast(1))
+        if (sample.size != sampleSize) {
+            sample.record(sampleSize) {
+                scale(1f / source.scale, pivot = Offset.Zero) { drawLayer(full) }
+            }
         }
         source.recorded = true
     }

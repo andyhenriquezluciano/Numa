@@ -65,11 +65,16 @@ object MediaItemMapper {
             .build()
     }
 
-    fun toTrack(item: MediaItem): Track {
-        val json = item.mediaMetadata.extras?.getString(TRACK_JSON)
-        if (!json.isNullOrBlank()) {
-            runCatching { return dev.sfg.numa.mobile.model.CatalogJson.track(org.json.JSONObject(json)) }
-        }
+    internal fun trackPayload(item: MediaItem): String? =
+        item.mediaMetadata.extras?.getString(TRACK_JSON)?.takeIf { it.isNotBlank() }
+
+    internal fun decodeTrackPayload(json: String): Track? =
+        runCatching { dev.sfg.numa.mobile.model.CatalogJson.track(org.json.JSONObject(json)) }.getOrNull()
+
+    fun toTrack(item: MediaItem): Track =
+        trackPayload(item)?.let(::decodeTrackPayload) ?: trackFromMetadata(item)
+
+    internal fun trackFromMetadata(item: MediaItem): Track {
         val extras = item.mediaMetadata.extras
         val explicitFromExtras = extras?.getBoolean("explicit") ?: false
         return Track(

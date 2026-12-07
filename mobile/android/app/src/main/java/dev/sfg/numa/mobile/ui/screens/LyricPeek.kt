@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import dev.sfg.numa.mobile.model.LoadState
 import dev.sfg.numa.mobile.model.LyricLine
 import dev.sfg.numa.mobile.ui.components.LocalPlayerClock
+import dev.sfg.numa.mobile.ui.components.LoadingSkeleton
+import dev.sfg.numa.mobile.ui.components.SkeletonLayout
 
 /**
  * The line being sung, under the cover. Tapping it opens the full lyrics. Recomposes per line,
@@ -67,6 +70,20 @@ internal fun LyricPeek(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (lyrics == LoadState.Loading) {
+        val lineHeight = MaterialTheme.typography.bodyLarge.lineHeight
+        Box(
+            modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            LoadingSkeleton(
+                layout = SkeletonLayout.LyricPeek,
+                message = uiText("Loading lyrics…", "Cargando letra…"),
+                lyricLineHeight = with(LocalDensity.current) { lineHeight.toDp() },
+            )
+        }
+        return
+    }
     val lines = (lyrics as? LoadState.Content)?.value ?: return
     val synced = remember(lines) { lines.any { it.startMs != null } }
     if (!synced) return
@@ -74,7 +91,7 @@ internal fun LyricPeek(
     val playing by remember(clock) { derivedStateOf { clock.playing } }
     val tick = dev.sfg.numa.mobile.ui.components.rememberPlayheadTick(playing, 32L)
     val lineStarts = remember(lines) { lines.map(::lyricHighlightStartMs) }
-    val text by remember(lines, clock, tick) {
+    val text by remember(songId, lines, clock, tick) {
         derivedStateOf {
             tick.value
             val position = lyricVisualPositionMs(clock.projected().positionMs, clock.playing)

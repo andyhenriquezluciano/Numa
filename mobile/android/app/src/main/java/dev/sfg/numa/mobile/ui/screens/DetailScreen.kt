@@ -123,19 +123,25 @@ fun DetailScreen(
     ) { state ->
     when (state) {
         LoadState.Loading -> Box(Modifier.fillMaxSize()) {
-            val collection = loadingKind == CatalogKind.PLAYLIST || loadingKind == CatalogKind.ALBUM
+            val hasHero = loadingKind != CatalogKind.TRACK
             LoadingSkeleton(
-                modifier = Modifier.fillMaxWidth().padding(top = if (collection) 0.dp else 64.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = if (hasHero) 0.dp else 64.dp),
                 layout = when (loadingKind) {
                     CatalogKind.ALBUM -> SkeletonLayout.Album
                     CatalogKind.PLAYLIST -> SkeletonLayout.Playlist
+                    CatalogKind.ARTIST -> SkeletonLayout.Artist
                     else -> SkeletonLayout.Text
                 },
                 collectionTitle = loadingTitle,
             )
-            if (collection) {
+            if (hasHero) {
                 DetailFloatingChrome(onBack, scrimProgress = remember { mutableStateOf(0f) }) {
-                    repeat(if (loadingKind == CatalogKind.ALBUM) 3 else 2) { Spacer(Modifier.size(40.dp)) }
+                    val actions = when (loadingKind) {
+                        CatalogKind.ALBUM -> 3
+                        CatalogKind.ARTIST -> 1
+                        else -> 2
+                    }
+                    repeat(actions) { Spacer(Modifier.size(40.dp)) }
                 }
             } else {
                 DetailBackButton(onBack)

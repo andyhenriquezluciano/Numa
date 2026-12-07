@@ -66,6 +66,26 @@ data class ReleaseNoteSection(
     val category: ReleaseNoteCategory = categorizeSection(title),
 )
 
+internal fun androidReleaseNoteSections(markdown: String): List<ReleaseNoteSection> {
+    val sections = parseReleaseNoteSections(markdown)
+    val android = sections.filter { it.title.equals("Android", ignoreCase = true) }
+    if (android.isNotEmpty()) return android
+
+    return sections.filterNot { it.title.equals("Windows", ignoreCase = true) }
+        .mapNotNull { section ->
+            val items = section.items.filterNot { item ->
+                RELEASE_DOWNLOAD_LINKS.matches(item) &&
+                    (item.contains(".apk", ignoreCase = true) || item.contains(".exe", ignoreCase = true))
+            }
+            section.copy(items = items).takeIf { items.isNotEmpty() }
+        }
+}
+
+private val RELEASE_DOWNLOAD_LINKS = Regex("""(?:\[[^\]]+]\([^)]+\)\s*(?:[·|]\s*)?)+""")
+
+internal fun isGenericReleaseNoteTitle(title: String): Boolean =
+    title.equals("What's new", ignoreCase = true) || title.equals("Novedades", ignoreCase = true)
+
 /**
  * Classifies release note heading titles into categories for visual badges and icons.
  */

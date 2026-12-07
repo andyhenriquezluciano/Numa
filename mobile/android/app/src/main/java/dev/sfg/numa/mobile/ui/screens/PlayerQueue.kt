@@ -93,12 +93,14 @@ fun PlayerQueuePanel(
     onSleepTimer: () -> Unit = {},
 ) {
     val rose = currentRosePine()
-    val history = playback.history.takeLast(4)
+    val history = remember(playback.queue, playback.currentIndex) { playback.history.takeLast(4) }
+    val upcoming = remember(playback.queue, playback.currentIndex) { playback.upcoming }
+    val queueIds = remember(playback.queue) { playback.queue.map { it.id } }
     val historyStart = playback.currentIndex - history.size
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = remember { if (compact && history.isNotEmpty()) history.size + 2 else 0 },
     )
-    val drag = rememberQueueDrag(listState, playback.queue.map { it.id }, playback.currentIndex, editable, onMove)
+    val drag = rememberQueueDrag(listState, queueIds, playback.currentIndex, editable, onMove)
     if (playback.queue.isEmpty()) {
         Box(modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
@@ -167,17 +169,17 @@ fun PlayerQueuePanel(
         item {
             QueueSectionHeader(
                 title = uiText("Playing next", "A continuación"),
-                trailing = if (playback.upcoming.isNotEmpty() && editable) {
+                trailing = if (upcoming.isNotEmpty() && editable) {
                     { QueueClearButton(onClearUpcoming) }
                 } else {
                     null
                 },
             )
         }
-        if (playback.upcoming.isEmpty()) {
+        if (upcoming.isEmpty()) {
             item { QueueNotice(uiText("End of the queue", "Al terminar la cola"), uiText("Add more music from Search or Library.", "Añade más música desde Buscar o Biblioteca.")) }
         }
-        itemsIndexed(playback.upcoming, key = { index, track -> "upcoming:$index:${track.id}" }) { offset, track ->
+        itemsIndexed(upcoming, key = { index, track -> "upcoming:$index:${track.id}" }) { offset, track ->
             val index = playback.currentIndex + 1 + offset
             QueueTrackRow(
                 track = track, index = index, queueSize = playback.queue.size,

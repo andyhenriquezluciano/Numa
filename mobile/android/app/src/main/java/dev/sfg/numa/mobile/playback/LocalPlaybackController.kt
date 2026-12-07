@@ -82,6 +82,7 @@ class LocalPlaybackController(
     // Parsed queue, reused across progress ticks; each item costs a JSON parse.
     // Parsing 300 songs twice a second to learn the playhead moved 500 ms. Bold strategy.
     private var queueCache: List<Track>? = null
+    private var decodedQueueTracks: Map<String, Track> = emptyMap()
 
     init {
         connect()
@@ -166,7 +167,7 @@ class LocalPlaybackController(
         if (index in 0 until it.mediaItemCount) { it.seekToDefaultPosition(index); it.play() }
     }
     fun toggle() = withController {
-        if (it.isPlaying) it.pause() else {
+        if (it.isPlaying || (it.playbackState == Player.STATE_BUFFERING && it.playWhenReady)) it.pause() else {
             if (it.playbackState == Player.STATE_IDLE) { clearError(); it.prepare() }
             it.play()
         }
@@ -279,6 +280,7 @@ class LocalPlaybackController(
     override fun close() {
         progressJob?.cancel()
         queueCache = null
+        decodedQueueTracks = emptyMap()
         controller?.removeListener(listener)
         controller?.release()
         controller = null
@@ -299,6 +301,7 @@ class LocalPlaybackController(
                     controller = connected
                     mutablePlayer.value = connected
                     queueCache = null
+                    decodedQueueTracks = emptyMap()
                     connected.addListener(listener)
                     while (pendingActions.isNotEmpty()) pendingActions.removeFirst()(connected)
                     publish(connected)
@@ -354,9 +357,7 @@ class LocalPlaybackController(
 
     private fun publish(player: Player?, explicitError: String = "") {
         if (player == null) return
-        val queue = queueCache ?: buildList {
-            for (index in 0 until player.mediaItemCount) add(MediaItemMapper.toTrack(player.getMediaItemAt(index)))
-        }.also { queueCache = it }
+        val queue = queueCache ?: rebuildQueue(player).also { queueCache = it }
         // Reuse the queue entry so ticks skip the parse; fall back if the cache lags the player.
         val currentItem = player.currentMediaItem
         val current = queue.getOrNull(player.currentMediaItemIndex)?.takeIf { it.id == currentItem?.mediaId }
@@ -389,6 +390,7 @@ class LocalPlaybackController(
             durationMs = duration,
             bufferedPositionMs = player.sourceClock().sourcePosition(player.bufferedPosition),
             isPlaying = player.isPlaying,
+            playWhenReady = player.playWhenReady,
             volume = player.volume,
             shuffle = player.shuffleModeEnabled,
             repeatMode = when (player.repeatMode) {
@@ -403,6 +405,23 @@ class LocalPlaybackController(
             playingVideo = MediaItemMapper.isVideoUri(player.currentMediaItem?.localConfiguration?.uri),
         )
         syncProgress(player.isPlaying)
+    }
+
+    private fun rebuildQueue(player: Player): List<Track> {
+        // Timeline refreshes can replace or reorder items. Preserve their current order, while
+        // reusing only tracks whose serialized metadata still matches exactly.
+        val decoded = HashMap<String, Track>(player.mediaItemCount)
+        val queue = List(player.mediaItemCount) { index ->
+            val item = player.getMediaItemAt(index)
+            val payload = MediaItemMapper.trackPayload(item)
+            val track = payload?.let {
+                decoded[it] ?: decodedQueueTracks[it] ?: MediaItemMapper.decodeTrackPayload(it)
+            }
+            if (payload != null && track != null) decoded[payload] = track
+            track ?: MediaItemMapper.trackFromMetadata(item)
+        }
+        decodedQueueTracks = decoded
+        return queue
     }
 
     private fun syncProgress(playing: Boolean) {

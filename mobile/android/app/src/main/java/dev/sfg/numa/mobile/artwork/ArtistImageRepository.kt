@@ -87,7 +87,11 @@ class ArtistImageRepository(http: OkHttpClient) {
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val body = response.body.string().ifBlank { return null }
-            val artist = JSONObject(body).optJSONArray("artists")?.optJSONObject(0) ?: return null
+            val artists = JSONObject(body).optJSONArray("artists") ?: return null
+            val artist = (0 until artists.length()).asSequence()
+                .mapNotNull(artists::optJSONObject)
+                .firstOrNull { it.field("strArtist").trim().equals(artistName, ignoreCase = true) }
+                ?: return null
 
             val portrait = artist.field("strArtistThumb").ifBlank { artist.field("strArtistCutout") }
             // Same preference order v2 used for the wide art.

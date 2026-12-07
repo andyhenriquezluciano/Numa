@@ -48,7 +48,7 @@ internal class Transport(
     fun playNext(track: Track) { if (!party.interceptTransport("play-next")) scope.launch { local.playNext(track) } }
     fun addToQueue(track: Track) { if (!party.interceptTransport("add-queue")) scope.launch { local.addToQueue(track) } }
     fun togglePlayback() = partyOrLocal(
-        if (playback.value.isPlaying) "pause" else "play", local::toggle,
+        if (playback.value.showsPause) "pause" else "play", local::toggle,
     )
 
     fun toggleMusicVideo() {

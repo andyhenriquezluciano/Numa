@@ -5,15 +5,18 @@ import java.util.Locale
 data class MetricsCollection(val key: String, val name: String, val artworkUrl: String,
     val browseId: String, val songCount: Int, val listens: Int, val artist: Boolean, val performer: String = "")
 
+internal fun Track.creditedArtists(): List<Artist> = artists
+    .ifEmpty { listOf(Artist(artistId, artist)) }
+    .filter { it.name.isNotBlank() }
+    .distinctBy { it.id.ifBlank { it.name.trim().lowercase(Locale.ROOT) } }
+    .distinctBy { it.name.trim().lowercase(Locale.ROOT) }
+
 fun ListeningReport.collections(library: LibrarySnapshot, artists: Boolean): List<MetricsCollection> {
     fun normalized(value: String) = value.trim().lowercase(Locale.ROOT)
     val grouped = linkedMapOf<String, Pair<MetricsCollection, MutableSet<String>>>()
     for (track in tracks) {
         val rows = if (artists) {
-            val credits = track.artists.ifEmpty {
-                listOf(Artist(track.artistId, track.artist))
-            }.distinctBy { it.id.ifBlank { normalized(it.name) } }
-            credits.filter { it.name.isNotBlank() }.map { credit ->
+            track.creditedArtists().map { credit ->
                 val saved = library.savedArtists.firstOrNull {
                     (credit.id.isNotBlank() && it.id == credit.id) || normalized(it.name) == normalized(credit.name)
                 }

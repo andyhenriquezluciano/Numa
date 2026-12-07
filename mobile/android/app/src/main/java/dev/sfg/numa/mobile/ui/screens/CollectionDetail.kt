@@ -137,6 +137,14 @@ internal fun CollectionDetailContent(
     }
 
     val filteredTracks = rememberMatching(detail.tracks, searchQuery.takeIf { isSearching }.orEmpty(), Track::searchFields)
+    val isAlbum = detail.kind == CatalogKind.ALBUM
+    val albumTrackPositions = if (isAlbum && filteredTracks !== detail.tracks) {
+        remember(detail.tracks) {
+            buildMap {
+                detail.tracks.forEachIndexed { index, track -> putIfAbsent(track, index + 1) }
+            }
+        }
+    } else emptyMap()
 
     if (activeSectionSheet != null) {
         activeSectionSheet?.let { sheet ->
@@ -228,11 +236,13 @@ internal fun CollectionDetailContent(
                 }
 
                 if (filteredTracks.isNotEmpty()) {
-                    itemsIndexed(filteredTracks, key = { index, track -> "${track.id}_$index" }) { index, track ->
-                        val isAlbum = detail.kind == CatalogKind.ALBUM
+                    itemsIndexed(
+                        filteredTracks,
+                        key = { index, track -> "${track.id}_$index" },
+                        contentType = { _, _ -> "track" },
+                    ) { index, track ->
                         val isDownloaded = downloadedTrackIds.contains(track.id)
                         val isDownloading = downloadingTrackIds.contains(track.id)
-                        val originalIndex = detail.tracks.indexOf(track).takeIf { it >= 0 } ?: index
                         val rowModifier = Modifier
                             .animateItem(fadeInSpec = null)
                             .padding(horizontal = 8.dp)
@@ -240,7 +250,7 @@ internal fun CollectionDetailContent(
                         val trackRow: @Composable (Modifier) -> Unit = {
                             TrackRow(
                                 track = track,
-                                trackNumber = if (isAlbum) originalIndex + 1 else null,
+                                trackNumber = if (isAlbum) albumTrackPositions[track] ?: index + 1 else null,
                                 showArtwork = !isAlbum,
                                 parentArtist = if (isAlbum) detail.artist else "",
                                 showAlbum = false,

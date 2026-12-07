@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -162,7 +164,7 @@ fun NowPlayingScreen(
     }
 
     var showArtistDialog by remember(track.id) { mutableStateOf(false) }
-    val selectableArtists = remember(track.artists) { selectableTrackArtists(track) }
+    val selectableArtists = remember(track.artists, track.artist, track.artistId) { selectableTrackArtists(track) }
     val onOpenArtist = artistOpenAction(
         track = track,
         onOpenCollection = onOpenCollection,
@@ -205,7 +207,7 @@ fun NowPlayingScreen(
     // the whole player on every frame of the open and dismiss animations.
     val settledOpen = { collapse.progress == 0f }
     val dragHandle = Modifier.playerDragHandle(collapse)
-    val swipe = rememberArtworkSwipe(track.id)
+    val swipe = rememberArtworkSwipe(track.id, playback.currentIndex)
     // Back mirrors the drag rather than cutting straight to the previous screen.
     BackHandler(enabled = panel == PlayerPanel.NONE) { collapse.dismiss() }
     var playerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -266,9 +268,18 @@ fun NowPlayingScreen(
             // colour the artwork bleeds into rather than a second, squarer sample of the cover.
             val verticalVideo = track.animatedArtworkVerticalUrl.ifBlank { track.animatedArtworkUrl }
             val hasRichArtwork = rose == null && animatedArtworkEnabled && expandedAnimatedArtwork && verticalVideo.isNotBlank()
+            var lastPlayerArtwork by remember { mutableStateOf<Painter?>(null) }
             var videoFrame by remember(verticalVideo) { mutableStateOf<Bitmap?>(null) }
-            var artworkSeam by remember { mutableStateOf<Float?>(null) }
             var artworkRoom by remember { mutableStateOf<Float?>(null) }
+            var framedArtworkBounds by remember { mutableStateOf<Rect?>(null) }
+            var fullBleedWasVisible by remember { mutableStateOf(false) }
+            var motionReady by remember(verticalVideo, hasRichArtwork) { mutableStateOf(false) }
+            val waitForMotion = remember(verticalVideo, hasRichArtwork) {
+                !wideLayout && !isFoldable && !fullBleedWasVisible && framedArtworkBounds != null &&
+                    !dev.sfg.numa.mobile.ui.components.isGifArtwork(verticalVideo)
+            }
+            val showRichArtwork = hasRichArtwork && (!waitForMotion || motionReady)
+            SideEffect { fullBleedWasVisible = showRichArtwork }
             var artworkTop by remember { mutableStateOf(0f) }
             val palette = if (rose == null) rememberFullBleedPalette(track, videoFrame) else null
             val lyricAccent = rose?.AccentInk ?: checkNotNull(palette).accent.lyricAccent()
@@ -289,10 +300,17 @@ fun NowPlayingScreen(
                 onPrevious = onPrevious,
                 onLiked = onLiked,
                 onVideoFrame = { videoFrame = it },
-                onArtworkBounds = { if ((!wideLayout || isFoldable) && hasRichArtwork && settledOpen()) onRestingCoverBounds(it) },
+                loadingArtwork = lastPlayerArtwork,
+                onArtworkReady = { lastPlayerArtwork = it },
+                onArtworkBounds = {
+                    if ((!wideLayout || isFoldable) && hasRichArtwork && settledOpen() && swipe.atRest) {
+                        onRestingCoverBounds(it)
+                    }
+                },
                 swipe = swipe.takeIf { !wideLayout && !isFoldable },
-                onArtworkSeam = { artworkSeam = it },
                 artworkRoom = artworkRoom,
+                revealMotion = showRichArtwork,
+                onMotionReady = { motionReady = true },
                 artworkTop = artworkTop,
             )
 
@@ -411,11 +429,18 @@ fun NowPlayingScreen(
                 targets = targets,
                 lyrics = lyrics,
                 lyricAccent = lyricAccent,
-                hasRichArtwork = hasRichArtwork,
-                animatedArtworkEnabled = animatedArtworkEnabled,
+                hasRichArtwork = showRichArtwork,
+                loadingArtwork = lastPlayerArtwork,
+                onArtworkReady = { lastPlayerArtwork = it },
+                animatedArtworkEnabled = animatedArtworkEnabled && !hasRichArtwork,
                 incomingTrack = incomingTrack,
                 outgoingTrack = outgoingTrack,
-                onCoverBounds = { if (settledOpen()) onRestingCoverBounds(it) },
+                onCoverBounds = {
+                    if (settledOpen() && swipe.atRest) {
+                        framedArtworkBounds = it
+                        onRestingCoverBounds(it)
+                    }
+                },
                 transition = transition,
                 mixProgress = activeMixProgress,
                 canControl = canControl,
@@ -460,7 +485,6 @@ fun NowPlayingScreen(
                 autoplayError = autoplayError,
                 onAutoplayEnabled = onAutoplayEnabled,
                 smartCrossfade = smartCrossfade,
-                artworkSeam = artworkSeam,
                 onArtworkRoom = { artworkRoom = it },
                 onArtworkTop = { artworkTop = it },
             )

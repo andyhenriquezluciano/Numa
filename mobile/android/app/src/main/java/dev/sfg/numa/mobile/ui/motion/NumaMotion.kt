@@ -89,13 +89,13 @@ fun Modifier.riseIn(
     fromScale: Float = 0.97f,
     cascadeOnScroll: Boolean = false,
 ): Modifier {
-    val epoch = RevealClock.epochOf(LocalLifecycleOwner.current)
     var played by rememberSaveable { mutableStateOf(false) }
-    val progress = remember { Animatable(if (played) 1f else 0f) }
+    if (played) return this
+    val epoch = RevealClock.epochOf(LocalLifecycleOwner.current)
+    val progress = remember { Animatable(0f) }
     val distancePx = with(LocalDensity.current) { distance.dp.toPx() }
 
     LaunchedEffect(Unit) {
-        if (played) return@LaunchedEffect
         val opening = SystemClock.uptimeMillis() - epoch < NumaMotion.OPENING_WINDOW_MS
         val cap = when {
             opening -> NumaMotion.STAGGER_CAP_MS

@@ -238,21 +238,21 @@ fun TrackInfoRow(
             contentKey = { it.id },
             transitionSpec = {
                 (androidx.compose.animation.fadeIn(
-                        androidx.compose.animation.core.tween(400, delayMillis = 60)
+                        androidx.compose.animation.core.tween(260)
                     ) +
                         androidx.compose.animation.slideInVertically(
-                            androidx.compose.animation.core.tween(400, delayMillis = 60)
+                            androidx.compose.animation.core.tween(260)
                         ) {
-                            it / 3
+                            it / 5
                         })
                     .togetherWith(
                         androidx.compose.animation.fadeOut(
-                            androidx.compose.animation.core.tween(200)
+                            androidx.compose.animation.core.tween(220)
                         ) +
                             androidx.compose.animation.slideOutVertically(
-                                androidx.compose.animation.core.tween(200)
+                                androidx.compose.animation.core.tween(220)
                             ) {
-                                -it / 3
+                                -it / 5
                             }
                     )
             },

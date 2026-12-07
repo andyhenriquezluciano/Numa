@@ -44,7 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -63,6 +66,8 @@ import dev.sfg.numa.mobile.ui.theme.LocalAccent
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
 import dev.sfg.numa.mobile.ui.glass.crystalSearchSurface
 import java.text.Normalizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val combiningDiacritics = "\\p{InCombiningDiacriticalMarks}+".toRegex()
 
@@ -89,7 +94,7 @@ internal fun CatalogItem.searchFields(): List<String> = when (this) {
 }
 
 private class CollectionSearchIndex<T>(private val values: List<T>, fields: (T) -> List<String>) {
-    private val indexedFields by lazy(LazyThreadSafetyMode.NONE) {
+    private val indexedFields by lazy {
         values.map { fields(it).map(::normalizeSearchText) }
     }
 
@@ -104,7 +109,12 @@ internal fun <T> rememberMatching(values: List<T>, query: String, fields: (T) ->
     val normalized = remember(query) { normalizeSearchText(query) }
     val index = remember(values) { CollectionSearchIndex(values, fields) }
     if (normalized.isBlank()) return values
-    return remember(index, normalized) { index.matching(normalized) }
+    if (values.size < 128) return remember(index, normalized) { index.matching(normalized) }
+    var matches by remember(index) { mutableStateOf(values) }
+    LaunchedEffect(index, normalized) {
+        matches = withContext(Dispatchers.Default) { index.matching(normalized) }
+    }
+    return matches
 }
 
 fun filterTracks(tracks: List<Track>, query: String): List<Track> {

@@ -28,6 +28,7 @@ import dev.sfg.numa.mobile.ui.text.uiText
 import kotlin.math.abs
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -38,8 +39,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -47,26 +49,27 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -109,15 +112,19 @@ fun FullBleedPlayerBackdrop(
     gesturesEnabled: Boolean = false,
     artworkAlpha: Float = 1f,
     /** Where the controls start over short art, in this layer's px; null when art fills the screen. */
-    onArtworkSeam: (Float?) -> Unit = {},
     /** Controls and header bounds in this layer's local coordinates. */
     artworkRoom: Float? = null,
+    prepareMotionBehindWarp: Boolean = false,
+    revealMotion: Boolean = true,
+    onMotionReady: (() -> Unit)? = null,
     artworkTop: Float = 0f,
     onNext: () -> Unit = {},
     onPrevious: () -> Unit = {},
     onLiked: () -> Unit = {},
     swipe: ArtworkSwipe? = null,
     fullBleedStaticArtwork: Boolean = false,
+    loadingArtwork: Painter? = null,
+    onArtworkReady: ((Painter) -> Unit)? = null,
 ) {
     val progress = transitionProgress.coerceIn(0f, 1f)
     val targetBottom = if (incomingPalette != null && progress in 0.001f..0.999f) {
@@ -136,26 +143,44 @@ fun FullBleedPlayerBackdrop(
         palette.accent
     }
 
-    val animatedBottom by animateColorAsState(
+    val animatedBottom = animateColorAsState(
         targetValue = targetBottom,
         animationSpec = tween(500),
         label = "PaletteBottom",
     )
-    val animatedDeep by animateColorAsState(
+    val animatedDeep = animateColorAsState(
         targetValue = targetDeep,
         animationSpec = tween(500),
         label = "PaletteDeep",
     )
-    val animatedAccent by animateColorAsState(
+    val animatedAccent = animateColorAsState(
         targetValue = targetAccent,
         animationSpec = tween(500),
         label = "PaletteAccent",
     )
 
     val currentVideo = track.playerMotionArtwork()
-    val currentRich = !warpedArtworkEnabled &&
+    val currentRich = (!warpedArtworkEnabled || prepareMotionBehindWarp) &&
         ((animatedArtworkEnabled && currentVideo.isNotBlank()) || fullBleedStaticArtwork)
-    LaunchedEffect(currentRich) { if (!currentRich) onArtworkSeam(null) }
+    val showRich = currentRich && revealMotion
+    val fullBleedBlend = animateFloatAsState(
+        targetValue = if (showRich) 1f else 0f,
+        animationSpec = tween(ARTWORK_REVEAL_MS),
+        label = "FullBleedBackgroundBlend",
+    )
+    var lastRichTrack by remember { mutableStateOf(track) }
+    val motionKey = currentVideo
+    var motionReady by remember(motionKey, currentRich) { mutableStateOf(false) }
+    var motionOpaque by remember(motionKey, currentRich) { mutableStateOf(false) }
+    val waitsForVideo = prepareMotionBehindWarp && currentVideo.isNotBlank() &&
+        !dev.sfg.numa.mobile.ui.components.isGifArtwork(currentVideo)
+    if (currentRich && (!waitsForVideo || motionReady || lastRichTrack.id == track.id)) {
+        SideEffect { lastRichTrack = track }
+    }
+    val frameTrack = lastRichTrack
+    val exitSwipeOffset = remember(currentRich, frameTrack.id) {
+        if (!currentRich && swipe?.handingOff == true) swipe.offsetFor(frameTrack.id) else 0f
+    }
 
     BoxWithConstraints(
         modifier
@@ -185,22 +210,28 @@ fun FullBleedPlayerBackdrop(
                 } else Modifier
             )
             // Motion art scrims into flat deep, so the frame's lower edge meets the same colour.
-            .then(
-                if (currentRich) {
-                    Modifier.background(animatedDeep)
+            .drawBehind {
+                val deep = animatedDeep.value
+                val blend = fullBleedBlend.value
+                if (blend >= 1f) {
+                    drawRect(deep)
                 } else {
-                    Modifier.background(
+                    drawRect(
                         smoothScrimBrush(
-                            from = animatedBottom,
-                            to = animatedDeep,
+                            from = lerp(animatedBottom.value, deep, blend),
+                            to = deep,
                             startFraction = WASH_START,
                         ),
                     )
-                },
-            ),
+                }
+            },
     ) {
         // Edge-to-edge motion art covers the glow entirely, so skip its redraw loop.
-        if (ambientGlowEnabled && !currentRich) {
+        AnimatedVisibility(
+            visible = ambientGlowEnabled && !showRich,
+            enter = fadeIn(tween(ARTWORK_REVEAL_MS)),
+            exit = fadeOut(tween(ARTWORK_REVEAL_MS)),
+        ) {
             val foreground = rememberArtworkForeground()
             val glow = if (isPlaying && foreground) {
                 rememberInfiniteTransition(label = "PlayerAmbience").animateFloat(
@@ -218,7 +249,7 @@ fun FullBleedPlayerBackdrop(
                         drawRect(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    animatedAccent.copy(alpha = glow?.value ?: 0.24f),
+                                    animatedAccent.value.copy(alpha = glow?.value ?: 0.24f),
                                     Color.Transparent,
                                 ),
                                 radius = AMBIENCE_RADIUS,
@@ -228,109 +259,166 @@ fun FullBleedPlayerBackdrop(
             )
         }
 
-        if (warpedArtworkEnabled) {
+        AnimatedVisibility(
+            visible = warpedArtworkEnabled,
+            enter = fadeIn(tween(ARTWORK_REVEAL_MS)),
+            exit = fadeOut(tween(ARTWORK_REVEAL_MS)),
+        ) {
             KawarpArtworkBackdrop(
                 artworkUrl = track.artworkUrl,
-                isPlaying = isPlaying,
+                isPlaying = isPlaying && warpedArtworkEnabled,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = artworkAlpha },
             )
-        } else if (currentRich) {
+        }
+
+        // Keep this layer mounted through its exit even when the warped backdrop returns.
+        run {
             val density = LocalDensity.current
-            var videoAspect by remember(currentVideo) { mutableStateOf<Float?>(null) }
+            var videoAspect by remember(motionKey) { mutableStateOf<Float?>(null) }
+            var lastVideoAspect by remember { mutableStateOf<Float?>(null) }
+            if (currentRich && (motionReady || !waitsForVideo)) {
+                SideEffect { lastVideoAspect = videoAspect }
+            }
+            var lastArtworkRoom by remember { mutableStateOf(artworkRoom) }
+            if (currentRich && artworkRoom != null) {
+                SideEffect { lastArtworkRoom = artworkRoom }
+            }
             val frame = motionArtworkFrame(
-                videoAspect ?: guessedVideoAspect(track),
+                (if (currentRich && (motionReady || !waitsForVideo)) videoAspect else lastVideoAspect)
+                    ?: guessedVideoAspect(frameTrack),
                 constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(),
-                artworkTop, artworkRoom,
+                artworkTop, if (currentRich) artworkRoom else lastArtworkRoom,
             )
-            Box(
+            val motionAnchor = TransformOrigin(0.5f, 0.28f)
+            AnimatedVisibility(
+                visible = currentRich,
+                enter = if (prepareMotionBehindWarp) fadeIn(tween(0)) else {
+                    fadeIn(tween(360)) +
+                        scaleIn(tween(390), initialScale = 0.94f, transformOrigin = motionAnchor)
+                },
+                exit = fadeOut(tween(ARTWORK_REVEAL_MS)) +
+                    scaleOut(tween(ARTWORK_REVEAL_MS), targetScale = 0.98f, transformOrigin = motionAnchor),
                 modifier = Modifier
                     .offset { IntOffset(frame.left.roundToInt(), frame.top.roundToInt()) }
                     .size(with(density) { frame.width.toDp() }, with(density) { frame.height.toDp() })
                     .align(Alignment.TopStart)
                     .clipToBounds()
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(smoothScrimBrush(
-                            from = animatedDeep.copy(alpha = 0f), to = animatedDeep,
-                            startFraction = 0.62f, endFraction = 1f,
-                        ))
-                    }
                     .graphicsLayer {
-                        val shift = swipe?.offset ?: 0f
-                        translationX = shift
-                        // Edge-to-edge art has no neighbour to reveal, so it thins out as it leaves.
-                        alpha = artworkAlpha * (1f - abs(shift) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val shift = if (currentRich) swipe?.offsetFor(track.id) ?: 0f else exitSwipeOffset
+                        val swipeFraction = (abs(shift) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        translationX = shift * 0.24f
+                        // TextureView stays attached while the framed cover remains visible.
+                        val reveal = if (prepareMotionBehindWarp && currentRich) fullBleedBlend.value else 1f
+                        val scale = 0.96f + 0.04f * reveal
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = motionAnchor
+                        alpha = reveal.coerceAtLeast(0.01f) * artworkAlpha * (1f - swipeFraction * 0.35f)
                     }
-                    .onGloballyPositioned { onArtworkBounds?.invoke(it.boundsInRoot()) }
+                    // Fade the scrim and artwork together. Drawing the scrim outside the
+                    // layer would expose its dark edge while the decoder warms up.
+                    .drawWithCache {
+                        val scrim = smoothScrimBrush(
+                            from = animatedDeep.value.copy(alpha = 0f), to = animatedDeep.value,
+                            startFraction = 0.62f, endFraction = 1f,
+                        )
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(scrim)
+                        }
+                    }
                     .onGloballyPositioned {
-                        onArtworkSeam(it.positionInRoot().y + it.size.height)
+                        if (showRich) {
+                            onArtworkBounds?.invoke(it.boundsInRoot())
+                        }
                     },
             ) {
-                AnimatedContent(
-                    targetState = track,
-                    contentKey = { it.id },
-                    transitionSpec = {
-                        fadeIn(animationSpec = tween(500)) togetherWith fadeOut(animationSpec = tween(560))
-                    },
-                    label = "FullBleedArtworkTransition",
-                    modifier = Modifier.fillMaxSize(),
-                ) { currentTrack ->
-                    val videoUrl = currentTrack.animatedArtworkVerticalUrl.ifBlank { currentTrack.animatedArtworkUrl }
-                    val rich = animatedArtworkEnabled && videoUrl.isNotBlank()
-
-                    // The cover draws back into the screen as the mix builds, then keeps
-                    // receding as it hands over while the arriving cover fades up at full
-                    // size behind it. The enter/exit state is what keeps the two apart: the
-                    // departing cover must not snap back to full size when the marker clears.
-                    // Qualified because the ambience animation above shadows the scope's name.
-                    val isArriving = this.transition.targetState == EnterExitState.Visible
-                    val liveScale = 1f - HANDOFF_SHRINK * transitionProgress.coerceIn(0f, 1f)
-                    val scale by animateFloatAsState(
-                        targetValue = if (isArriving) liveScale else 1f - DEPARTURE_SHRINK,
-                        animationSpec = tween(560),
-                        label = "ArtworkHandoffScale",
-                    )
-                    // Pulling away from the edges is what turns the full bleed into a card,
-                    // so the corners round in step with the shrink rather than on their own.
-                    val cornerRadius = (ARTWORK_CORNER_SPAN * (1f - scale)).coerceAtLeast(0f)
-
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            // The departing cover stays on top, so the arriving one is revealed
-                            // filling the frame behind it rather than sliding over it.
-                            .zIndex(if (isArriving) 0f else 1f)
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                shape = RoundedCornerShape(cornerRadius.dp)
-                                clip = cornerRadius > 0.5f
-                            },
-                    ) {
-                        RemoteArtwork(
-                            url = currentTrack.artworkUrl,
-                            fallbackUrl = dev.sfg.numa.mobile.artwork.trackArtworkFallbackUrl(currentTrack),
-                            description = uiText("Artwork for ${currentTrack.title}", "Carátula de ${currentTrack.title}"),
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                var lastFrameArtwork by remember { mutableStateOf<Painter?>(null) }
+                if (!motionOpaque || !showRich) {
+                    AnimatedContent(
+                        targetState = frameTrack,
+                        contentKey = { it.id },
+                        transitionSpec = {
+                            fadeIn(tween(280)) togetherWith fadeOut(tween(300))
+                        },
+                        label = "FullBleedArtworkTransition",
+                        modifier = Modifier.fillMaxSize(),
+                    ) { currentTrack ->
+                        // The cover draws back into the screen as the mix builds, then keeps
+                        // receding as it hands over while the arriving cover fades up at full
+                        // size behind it. The enter/exit state is what keeps the two apart: the
+                        // departing cover must not snap back to full size when the marker clears.
+                        // Qualified because the ambience animation above shadows the scope's name.
+                        val isArriving = this.transition.targetState == EnterExitState.Visible
+                        val liveScale = 1f - HANDOFF_SHRINK * transitionProgress.coerceIn(0f, 1f)
+                        val scale by animateFloatAsState(
+                            targetValue = if (isArriving) liveScale else 1f - DEPARTURE_SHRINK,
+                            animationSpec = tween(560),
+                            label = "ArtworkHandoffScale",
                         )
+                        // Pulling away from the edges is what turns the full bleed into a card,
+                        // so the corners round in step with the shrink rather than on their own.
+                        val cornerRadius = (ARTWORK_CORNER_SPAN * (1f - scale)).coerceAtLeast(0f)
 
-                        if (rich) {
-                            AnimatedArtworkVideo(
-                                url = videoUrl,
-                                active = isPlaying && currentTrack.id == track.id,
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                // The departing cover stays on top, so the arriving one is revealed
+                                // filling the frame behind it rather than sliding over it.
+                                .zIndex(if (isArriving) 0f else 1f)
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    shape = RoundedCornerShape(cornerRadius.dp)
+                                    clip = cornerRadius > 0.5f
+                                },
+                        ) {
+                            RemoteArtwork(
+                                url = currentTrack.artworkUrl,
+                                fallbackUrl = dev.sfg.numa.mobile.artwork.trackArtworkFallbackUrl(currentTrack),
+                                description = uiText("Artwork for ${currentTrack.title}", "Carátula de ${currentTrack.title}"),
                                 modifier = Modifier.fillMaxSize(),
-                                fitContent = false,
-                                letterboxColor = palette.top,
-                                onFrame = if (currentTrack.id == track.id) onVideoFrame else null,
-                                onVideoAspect = if (currentTrack.id == track.id) {
-                                    { videoAspect = it }
-                                } else null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                loadingArtwork = (lastFrameArtwork ?: loadingArtwork)
+                                    .takeIf { currentTrack.id == frameTrack.id },
+                                onArtworkReady = {
+                                    if (currentTrack.id == frameTrack.id) {
+                                        lastFrameArtwork = it
+                                        if (currentRich) onArtworkReady?.invoke(it)
+                                    }
+                                },
                             )
                         }
                     }
+                }
+                if (currentRich && animatedArtworkEnabled && currentVideo.isNotBlank()) {
+                    // Warm one decoder while the previous poster stays visible. The video has
+                    // its own opacity, so there is no swap through the arriving still.
+                    val firstFrameFade = if (prepareMotionBehindWarp && !showRich) 160 else ARTWORK_REVEAL_MS
+                    AnimatedArtworkVideo(
+                        url = currentVideo,
+                        active = isPlaying,
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            val scale = 1f - HANDOFF_SHRINK * progress
+                            scaleX = scale
+                            scaleY = scale
+                            val corners = ARTWORK_CORNER_SPAN * (1f - scale)
+                            shape = RoundedCornerShape(corners.dp)
+                            clip = corners > 0.5f
+                        },
+                        fitContent = false,
+                        letterboxColor = palette.top,
+                        onFrame = onVideoFrame.takeIf { showRich },
+                        onVideoAspect = { videoAspect = it },
+                        onMotionReady = {
+                            motionReady = true
+                            onMotionReady?.invoke()
+                        },
+                        firstFrameFadeMillis = firstFrameFade,
+                        onMotionOpaque = { motionOpaque = it },
+                    )
                 }
             }
         }
@@ -346,7 +434,7 @@ fun FullBleedPlayerBackdrop(
 @Composable
 fun rememberFullBleedPalette(track: Track, videoFrame: Bitmap? = null): ArtworkPalette {
     val visibleAspect = maxOf(guessedVideoAspect(track), screenAspect())
-    return rememberArtworkPalette(track.artworkUrl, visibleAspect, videoFrame)
+    return rememberArtworkPalette(track.artworkUrl, visibleAspect, videoFrame, animate = false)
 }
 
 @Composable
@@ -360,6 +448,7 @@ private fun guessedVideoAspect(track: Track): Float =
     if (track.animatedArtworkVerticalUrl.isNotBlank()) TALL_ART_ASPECT else 1f
 
 /** Where the palette wash starts ramping from the cover tone to the deep tone. */
+internal const val ARTWORK_REVEAL_MS = 340
 private const val WASH_START = 0.45f
 
 private const val TALL_ART_ASPECT = 0.75f

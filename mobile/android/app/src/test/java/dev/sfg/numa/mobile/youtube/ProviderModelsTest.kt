@@ -50,6 +50,14 @@ class ProviderModelsTest {
         assertTrue(track.explicit && track.isAudioOnly)
     }
 
+    @Test fun `missing artist IDs never shift a collaborator onto the wrong profile`() {
+        val aligned = checkNotNull(JSONObject(row.replace("\"UCfirst\"", "null")).providerTrack())
+        assertEquals(listOf("First", "Second"), aligned.artists.map { it.name })
+        assertEquals(listOf("", "UCsecond"), aligned.artists.map { it.id })
+        val compact = checkNotNull(JSONObject(row.replace("\"UCfirst\",", "")).providerTrack())
+        assertEquals(listOf("", ""), compact.artists.map { it.id })
+    }
+
     @Test fun `browse tiles become albums artists and playlists`() {
         fun tile(browseId: String, type: String) = JSONObject("""{"id":null,"browseId":"$browseId",
             "type":"$type","title":"T","subtitle":"Album • SZA • 2022","thumbnail":"art"}""").providerItem()

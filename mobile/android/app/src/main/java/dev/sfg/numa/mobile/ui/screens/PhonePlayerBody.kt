@@ -21,6 +21,10 @@ package dev.sfg.numa.mobile.ui.screens
 
 import dev.sfg.numa.mobile.ui.text.uiText
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -47,6 +52,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -54,6 +60,7 @@ import dev.sfg.numa.mobile.ui.theme.currentRosePine
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -81,6 +88,8 @@ internal fun PhonePlayerBody(
     lyricAccent: Color,
     /** Set when the backdrop already shows motion artwork, so no framed cover is drawn. */
     hasRichArtwork: Boolean,
+    loadingArtwork: Painter?,
+    onArtworkReady: (Painter) -> Unit,
     animatedArtworkEnabled: Boolean,
     incomingTrack: Track?,
     outgoingTrack: Track,
@@ -130,7 +139,6 @@ internal fun PhonePlayerBody(
     onAutoplayEnabled: ((Boolean) -> Unit)?,
     smartCrossfade: Boolean,
     /** Where the controls start over short motion art, in the body's px; they spread below it. */
-    artworkSeam: Float? = null,
     /** Reports the px above the controls at their natural height, for the art to grow into. */
     onArtworkRoom: (Float?) -> Unit = {},
     onArtworkTop: (Float) -> Unit = {},
@@ -140,10 +148,17 @@ internal fun PhonePlayerBody(
     val onOpenAlbum = track.albumId.takeIf { it.isNotBlank() }
         ?.let { id -> onOpenCollection?.let { open -> { open(id) } } }
     val (previous, next) = playback.neighbours()
+    var lastFramedPosition by remember { mutableStateOf(track to playback.currentIndex) }
+    if (!hasRichArtwork) {
+        SideEffect { lastFramedPosition = track to playback.currentIndex }
+    }
+    val richAfterSwipe = remember(hasRichArtwork, track.id, playback.currentIndex) {
+        hasRichArtwork && swipe.handingOff
+    }
     val swipeEnabled = gesturesEnabled && canControl && panel == PlayerPanel.NONE
     var bodyTop by remember { mutableStateOf(0f) }
     var controlsTop by remember { mutableStateOf<Float?>(null) }
-    val artworkRoom = controlsTop?.takeIf { hasRichArtwork }?.minus(bodyTop)
+    val artworkRoom = controlsTop?.minus(bodyTop)
     LaunchedEffect(artworkRoom) { onArtworkRoom(artworkRoom) }
 
     Column(
@@ -179,6 +194,8 @@ internal fun PhonePlayerBody(
                 .onSizeChanged { if (hasRichArtwork) swipe.span = it.width.toFloat() }
                 .artworkSwipe(
                     swipe = swipe,
+                    trackId = track.id,
+                    queueIndex = playback.currentIndex,
                     enabled = swipeEnabled,
                     hasPrevious = previous != null,
                     hasNext = next != null,
@@ -191,7 +208,7 @@ internal fun PhonePlayerBody(
                         Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { onLiked() }) }
                     } else Modifier,
                 )
-                .then(if (queueOpen && currentRosePine() == null) Modifier.queueEdgeFade() else Modifier),
+                .then(if (queueOpen && currentRosePine() == null) Modifier.queueBottomFade() else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -228,26 +245,41 @@ internal fun PhonePlayerBody(
                     LoadState.Idle -> LyricsNotice(uiText("Start a song to see its lyrics.", "Reproduce una canción para ver su letra."), icon = Icons.Rounded.MusicNote)
                 }
 
-                // Motion art fills the backdrop, which follows the same swipe on its own.
-                hasRichArtwork -> Unit
-
-                else -> SwipeableCover(
-                    swipe = swipe,
-                    previous = previous,
-                    next = next,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                else -> androidx.compose.animation.AnimatedVisibility(
+                    visible = !hasRichArtwork,
+                    enter = fadeIn(tween(ARTWORK_REVEAL_MS)) +
+                        scaleIn(tween(ARTWORK_REVEAL_MS), initialScale = 0.98f),
+                    exit = fadeOut(tween(250)),
                 ) {
-                    NowPlayingArtworkCard(
-                        track = track,
-                        incomingTrack = incomingTrack,
-                        outgoingTrack = outgoingTrack,
-                        transitionProgress = mixProgress,
-                        transitionStyle = transition?.style.orEmpty(),
-                        animatedArtworkEnabled = animatedArtworkEnabled,
-                        isPlaying = playback.isPlaying,
-                        onArtworkBounds = { onCoverBounds?.invoke(it) },
-                        instantTrackChange = swipe.handingOff,
-                    )
+                    val (framedTrack, framedIndex) = if (hasRichArtwork && !richAfterSwipe) {
+                        lastFramedPosition
+                    } else {
+                        track to playback.currentIndex
+                    }
+                    SwipeableCover(
+                        swipe = swipe,
+                        current = framedTrack,
+                        queueIndex = framedIndex,
+                        previous = previous.takeUnless { hasRichArtwork },
+                        next = next.takeUnless { hasRichArtwork },
+                        fallbackArtwork = loadingArtwork,
+                        onCurrentArtworkReady = onArtworkReady.takeUnless { hasRichArtwork },
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                    ) { loadingArtwork, onArtworkReady ->
+                        NowPlayingArtworkCard(
+                            track = framedTrack,
+                            incomingTrack = incomingTrack.takeUnless { hasRichArtwork },
+                            outgoingTrack = outgoingTrack,
+                            transitionProgress = if (hasRichArtwork) 0f else mixProgress,
+                            transitionStyle = transition?.style.orEmpty(),
+                            animatedArtworkEnabled = animatedArtworkEnabled && !hasRichArtwork,
+                            isPlaying = playback.isPlaying,
+                            onArtworkBounds = if (hasRichArtwork) null else onCoverBounds,
+                            instantTrackChange = swipe.handingOff || richAfterSwipe,
+                            loadingArtwork = loadingArtwork,
+                            onArtworkReady = onArtworkReady,
+                        )
+                    }
                 }
             }
         }
@@ -287,11 +319,16 @@ internal fun PhonePlayerBody(
                 onOpenArtist = onOpenArtist,
                 showMenu = false,
             )
-            run {
-                val hasPeek = panel == PlayerPanel.NONE &&
-                    (lyrics as? LoadState.Content)?.value?.any { it.startMs != null } == true
-                if (hasPeek) LyricPeek(lyrics = lyrics, songId = track.id, onOpen = onLyricsPanel, modifier = Modifier.padding(top = 16.dp))
-                gap(if (hasPeek) 0.dp else 24.dp)
+            if (panel == PlayerPanel.NONE) {
+                val lineHeight = MaterialTheme.typography.bodyLarge.lineHeight
+                val peekHeight = with(LocalDensity.current) { lineHeight.toDp() * 2f }.coerceAtLeast(44.dp)
+                // The lyric preview may disappear while switching sources. Keep its area so
+                // the cover and the title do not jump during the swipe or track change.
+                Box(Modifier.height(peekHeight + 16.dp).padding(top = 16.dp)) {
+                    LyricPeek(lyrics = lyrics, songId = track.id, onOpen = onLyricsPanel)
+                }
+            } else {
+                gap(24.dp)
             }
 
             PlayerControlStack(
@@ -327,15 +364,14 @@ internal fun PhonePlayerBody(
 
 internal val PhonePlayerBottomPadding = 20.dp
 
-/** Dissolves the queue into the header and title at either end. */
-private fun Modifier.queueEdgeFade(): Modifier = this
+/** Fade the queue into the track title without tinting its top controls. */
+private fun Modifier.queueBottomFade(): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
         drawRect(
             brush = Brush.verticalGradient(
-                0f to Color.Transparent,
-                0.08f to Color.Black,
+                0f to Color.Black,
                 0.88f to Color.Black,
                 1f to Color.Transparent,
             ),

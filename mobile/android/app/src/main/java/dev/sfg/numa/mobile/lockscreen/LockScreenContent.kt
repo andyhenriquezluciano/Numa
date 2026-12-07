@@ -201,10 +201,7 @@ internal fun LockScreenContent(
                     PlayerScrubber(playback = displayState, onSeek = { if (state.durationMs > 0) onSeek(it) })
                     Spacer(Modifier.height(PlayerTransportGap))
                     PlayerTransportControls(
-                        isPlaying = state.isPlaying,
-                        status = state.status,
-                        shuffle = state.shuffle,
-                        repeatMode = state.repeatMode,
+                        playback = state,
                         localControls = true,
                         onToggle = onToggle,
                         onPrevious = onPrevious,

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,7 +48,7 @@ import dev.sfg.numa.mobile.ui.text.uiText
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
 import kotlinx.coroutines.delay
 
-internal enum class SkeletonLayout { Text, Tracks, NumberedTracks, Playlist, Album, Lyrics }
+internal enum class SkeletonLayout { Text, Tracks, NumberedTracks, Playlist, Album, Artist, Lyrics, LyricPeek }
 
 @Composable
 internal fun LoadingSkeleton(
@@ -57,12 +58,14 @@ internal fun LoadingSkeleton(
     lyricLineHeight: Dp = 31.dp,
     collectionTitle: String = "",
 ) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(300)
-        visible = true
+    if (layout != SkeletonLayout.LyricPeek) {
+        var visible by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(300)
+            visible = true
+        }
+        if (!visible) return
     }
-    if (!visible) return
 
     val rose = currentRosePine()
     val ink = rose?.Text ?: MaterialTheme.colorScheme.onSurface
@@ -77,6 +80,7 @@ internal fun LoadingSkeleton(
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         when (layout) {
+            SkeletonLayout.Artist -> ArtistProfileSkeleton(fill, detailFill)
             SkeletonLayout.Tracks, SkeletonLayout.NumberedTracks, SkeletonLayout.Playlist, SkeletonLayout.Album -> {
                 if (layout == SkeletonLayout.Playlist || layout == SkeletonLayout.Album) {
                     CollectionHeroSkeleton(collectionTitle, fill, detailFill)
@@ -104,6 +108,15 @@ internal fun LoadingSkeleton(
                     }
                 }
             }
+            SkeletonLayout.LyricPeek -> Box(
+                Modifier.fillMaxWidth().height(lyricLineHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                Spacer(
+                    Modifier.fillMaxWidth(0.58f).height(lyricLineHeight * 0.56f)
+                        .background(detailFill, RoundedCornerShape(4.dp)),
+                )
+            }
             SkeletonLayout.Text -> {
                 for (fraction in textWidths) {
                     Box(
@@ -117,6 +130,43 @@ internal fun LoadingSkeleton(
             }
         }
     }
+}
+
+@Composable
+private fun ArtistProfileSkeleton(fill: Color, detailFill: Color) {
+    DetailHeroFrame(
+        artworkUrl = "",
+        description = "",
+        artworkPlaceholder = { Spacer(Modifier.fillMaxSize().background(fill)) },
+    ) {
+        Spacer(Modifier.fillMaxWidth(0.66f).height(52.dp).background(detailFill, RoundedCornerShape(7.dp)))
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.offset(y = 8.dp).size(48.dp).background(fill, MaterialTheme.shapes.small))
+            Spacer(Modifier.size(65.dp).background(detailFill, MaterialTheme.shapes.medium))
+            Spacer(Modifier.offset(y = 8.dp).size(48.dp).background(fill, MaterialTheme.shapes.small))
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.size(76.dp, 16.dp).background(detailFill, RoundedCornerShape(4.dp)))
+            Spacer(Modifier.fillMaxWidth(0.66f).height(12.dp).background(fill, RoundedCornerShape(4.dp)))
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .background(fill, MaterialTheme.shapes.medium).padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.size(80.dp).background(detailFill, RoundedCornerShape(8.dp)))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Spacer(Modifier.size(36.dp, 9.dp).background(fill, RoundedCornerShape(3.dp)))
+            Spacer(Modifier.fillMaxWidth(0.65f).height(13.dp).background(detailFill, RoundedCornerShape(4.dp)))
+            Spacer(Modifier.fillMaxWidth(0.46f).height(9.dp).background(fill, RoundedCornerShape(3.dp)))
+        }
+    }
+    Spacer(Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp)
+        .size(164.dp, 20.dp).background(detailFill, RoundedCornerShape(5.dp)))
+    for (fraction in trackWidths) TrackSkeleton(fraction, artwork = true, fill = fill, detailFill = detailFill, gutter = 24.dp)
 }
 
 @Composable

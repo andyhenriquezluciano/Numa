@@ -58,6 +58,7 @@ internal fun TimedWords(
     adlib: Boolean = false,
     isAlternate: Boolean = false,
     accent: Color,
+    baseColor: Color? = null,
 ) {
     FlowRow(
         modifier = Modifier.fillMaxWidth().padding(top = if (adlib) 4.dp else 0.dp),
@@ -65,7 +66,7 @@ internal fun TimedWords(
                                 else Arrangement.spacedBy(if (adlib) 5.dp else 8.dp, Alignment.Start),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        words.forEach { word -> SmoothTimedWord(word, positionMs, lineActive, adlib, accent) }
+        words.forEach { word -> SmoothTimedWord(word, positionMs, lineActive, adlib, accent, baseColor) }
     }
 }
 
@@ -76,13 +77,14 @@ private fun SmoothTimedWord(
     lineActive: Boolean,
     adlib: Boolean,
     accent: Color,
+    baseColor: Color?,
 ) {
     // Text owns layout, font loading and accessibility. Its cached layout is painted once;
     // the moving gradient never changes composition, text measurement or FlowRow placement.
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val rose = currentRosePine()
-    val textColor = rose?.Text ?: Color.White
-    val sung = if (adlib) accent.copy(alpha = 0.9f) else textColor
+    val textColor = baseColor ?: rose?.Text ?: Color.White
+    val sung = accent
     // Resting lines draw at full opacity; the line's layer applies the single rest dim.
     val unsungAlpha = when {
         rose != null -> if (adlib) 0.72f else 0.78f
@@ -90,7 +92,6 @@ private fun SmoothTimedWord(
         else -> UNSUNG_ALPHA
     }
     val unsung = if (lineActive) textColor.copy(alpha = unsungAlpha) else textColor
-    val fill = if (adlib) sung else lerp(textColor, accent, 0.4f)
     Text(
         text = word.text.trim(),
         style = lyricTextStyle(adlib),
@@ -98,8 +99,7 @@ private fun SmoothTimedWord(
         onTextLayout = { layout = it },
         modifier = Modifier.drawWithCache {
             val measured = layout
-            val glow = Shadow(fill.copy(alpha = 0.45f), blurRadius = 10.dp.toPx())
-            val sungGlow = Shadow(accent.copy(alpha = 0.4f), blurRadius = 10.dp.toPx())
+            val glow = Shadow(sung.copy(alpha = 0.4f), blurRadius = 10.dp.toPx())
             onDrawWithContent {
                 if (measured == null || !lineActive) {
                     drawContent()
@@ -107,12 +107,12 @@ private fun SmoothTimedWord(
                     val progress = lyricWordProgress(word, positionMs.value)
                     when {
                         progress <= 0f -> drawText(measured, color = unsung)
-                        progress >= 1f -> drawText(measured, color = sung, shadow = if (adlib) null else sungGlow)
+                        progress >= 1f -> drawText(measured, color = sung, shadow = if (adlib) null else glow)
                         else -> drawText(
                             measured,
                             brush = Brush.horizontalGradient(
-                                0f to fill,
-                                progress to fill,
+                                0f to sung,
+                                progress to sung,
                                 (progress + HIGHLIGHT_FEATHER).coerceAtMost(1f) to unsung,
                                 1f to unsung,
                                 endX = size.width,

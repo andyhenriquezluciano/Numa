@@ -146,37 +146,43 @@ fun NumaApp(viewModel: NumaViewModel) {
     val isPhoneHome = route == Routes.HOME && !dev.sfg.numa.mobile.ui.foldable.usesWideHomeLayout()
     val artworkUnderStatusBar = isDetail || isPhoneHome
 
-    // When in an album / collection, sample the album cover's palette so the frosted glass
-    // reflects the album being viewed. Controls follow the playback queue independently.
-    val detailState by viewModel.detail.collectAsStateWithLifecycle()
-    val detailArtwork by viewModel.detailArtwork.collectAsStateWithLifecycle()
-    val collection = (detailState as? LoadState.Content)?.value
-    val detailArtistImages by viewModel.artistImages.collectAsStateWithLifecycle()
-    val artistPortrait = detailArtistImages?.portraitUrl?.takeIf { collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.ARTIST && it.isNotBlank() }
-    val resolvedDetailArtwork = artistPortrait ?: detailArtwork?.staticUrl?.takeIf { it.isNotBlank() }
-        ?: (detailState as? LoadState.Content)?.value?.artworkUrl.orEmpty()
-    val detailArtworkUrl = if (collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.PLAYLIST)
-        dev.sfg.numa.mobile.ui.components.rememberPlaylistBackdropSource(collection.id, resolvedDetailArtwork)
-        else resolvedDetailArtwork
-
     val accentTrack = playerPlayback.currentTrack ?: playerPlayback.queue.getOrNull(playerPlayback.currentIndex)
         ?: playerPlayback.queue.firstOrNull()
     val trackCoverUrl = playerPlayback.currentTrack?.let { dev.sfg.numa.mobile.artwork.trackArtworkUrl(it) }.orEmpty()
-    val activeCoverUrl = if (isDetail && !(settings.playlistSongBackground && collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.PLAYLIST && playerPlayback.currentTrack != null)) {
-        detailArtworkUrl
+    val activeCoverUrl = if (isDetail) {
+        val detailState by viewModel.detail.collectAsStateWithLifecycle()
+        val collection = (detailState as? LoadState.Content)?.value
+        if (collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.PLAYLIST &&
+            settings.playlistSongBackground && playerPlayback.currentTrack != null
+        ) {
+            trackCoverUrl
+        } else {
+            val detailArtwork by viewModel.detailArtwork.collectAsStateWithLifecycle()
+            val artistPortrait = if (collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.ARTIST) {
+                val images by viewModel.artistImages.collectAsStateWithLifecycle()
+                images?.portraitUrl?.takeIf { it.isNotBlank() }
+            } else null
+            val resolvedArtwork = artistPortrait ?: detailArtwork?.staticUrl?.takeIf { it.isNotBlank() }
+                ?: collection?.artworkUrl.orEmpty()
+            if (collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.PLAYLIST) {
+                dev.sfg.numa.mobile.ui.components.rememberPlaylistBackdropSource(collection.id, resolvedArtwork)
+            } else resolvedArtwork
+        }
     } else {
         trackCoverUrl
     }
 
     // Sampled once here and handed to both the wash and the glass panes, so the cover the app is
     // tinted by and the cover its panes are tinted by can never disagree.
-    val backdropPalette = rememberArtworkPalette(activeCoverUrl)
+    // The full player interpolates its backdrop in its own draw pass. Avoid driving the
+    // whole navigation tree with the same color animation while that player covers it.
+    val backdropPalette = rememberArtworkPalette(activeCoverUrl, animate = !playerOpen)
     val accentArtworkUrl = accentTrack?.let { dev.sfg.numa.mobile.artwork.trackArtworkUrl(it) }.orEmpty()
     val trackAccent = when {
         accentTrack == null -> dev.sfg.numa.mobile.ui.theme.CanopyColors.Accent
         accentArtworkUrl == activeCoverUrl -> remember(backdropPalette.accent) { backdropPalette.accent.asTrackAccent() }
         else -> {
-            val sampledAccent = rememberArtworkPalette(accentArtworkUrl).accent
+            val sampledAccent = rememberArtworkPalette(accentArtworkUrl, animate = !playerOpen).accent
             remember(sampledAccent) { sampledAccent.asTrackAccent() }
         }
     }

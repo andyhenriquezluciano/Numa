@@ -26,9 +26,7 @@ internal object MetricsArtwork {
                 val direct = if (row.browseId.isNotBlank()) lookup { catalog.browse(row.browseId).artworkUrl } else ""
                 direct.ifBlank {
                     lookup {
-                        if (row.artist) catalog.search(row.name, "artists", guest = true).artists
-                            .firstOrNull { it.name.equals(row.name, ignoreCase = true) }?.artworkUrl.orEmpty()
-                        else catalog.search("${row.name} ${row.performer}".trim(), "albums", guest = true).albums
+                        catalog.search("${row.name} ${row.performer}".trim(), "albums", guest = true).albums
                             .firstOrNull { it.title.equals(row.name, ignoreCase = true) &&
                                 (row.performer.isBlank() || it.artist.equals(row.performer, ignoreCase = true)) }?.artworkUrl.orEmpty()
                     }

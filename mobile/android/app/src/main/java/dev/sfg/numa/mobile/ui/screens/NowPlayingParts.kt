@@ -19,6 +19,8 @@
 
 package dev.sfg.numa.mobile.ui.screens
 
+import dev.sfg.numa.mobile.model.creditedArtists
+
 import dev.sfg.numa.mobile.ui.glass.isDarkCrystal
 import dev.sfg.numa.mobile.ui.glass.DarkCrystal
 import dev.sfg.numa.mobile.ui.glass.GlassAlertDialog
@@ -74,6 +76,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import dev.sfg.numa.mobile.ui.components.ArtworkPalette
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -207,9 +210,7 @@ internal fun SleepTimerDialog(
     )
 }
 
-internal fun selectableTrackArtists(track: Track) = track.artists
-    .filter { it.id.isNotBlank() }
-    .distinctBy { it.id }
+internal fun selectableTrackArtists(track: Track) = track.creditedArtists()
 
 internal fun artistOpenAction(
     track: Track,
@@ -220,8 +221,8 @@ internal fun artistOpenAction(
     val openCollection = onOpenCollection ?: return null
     return when {
         artists.size > 1 -> onMultipleArtists
-        artists.size == 1 -> ({ openCollection(artists.single().id) })
-        track.artistId.isNotBlank() -> ({ openCollection(track.artistId) })
+        artists.size == 1 && artists.single().id.isNotBlank() -> ({ openCollection(artists.single().id) })
+        artists.size == 1 && !track.isLocal -> onMultipleArtists
         else -> null
     }
 }
@@ -313,11 +314,14 @@ internal fun PlayerBackdropLayer(
     onPrevious: () -> Unit,
     onLiked: () -> Unit,
     onVideoFrame: (Bitmap?) -> Unit,
+    loadingArtwork: Painter?,
+    onArtworkReady: (Painter) -> Unit,
     onArtworkBounds: (Rect) -> Unit,
     /** Phone only: the body owns the gesture and the motion art follows it. */
     swipe: ArtworkSwipe? = null,
-    onArtworkSeam: (Float?) -> Unit = {},
     artworkRoom: Float? = null,
+    revealMotion: Boolean = true,
+    onMotionReady: (() -> Unit)? = null,
     artworkTop: Float = 0f,
 ) {
     // Full-bleed artwork background. Lyrics push it out of focus rather than
@@ -350,7 +354,9 @@ internal fun PlayerBackdropLayer(
     )
 
     val isSplitModeFoldable = isFoldable && panel != PlayerPanel.NONE
-    val useWarpedBackdrop = animatedBackgroundEnabled && warpSupported && (wideLayout || !hasRichArtwork)
+    val phoneTransition = !wideLayout && !isFoldable
+    val useWarpedBackdrop = animatedBackgroundEnabled && warpSupported &&
+        (wideLayout || !hasRichArtwork || (phoneTransition && !revealMotion))
     FullBleedPlayerBackdrop(
         track = track,
         // Fully covered by the lyrics room, so its video can rest.
@@ -366,13 +372,17 @@ internal fun PlayerBackdropLayer(
         onLiked = onLiked,
         palette = palette,
         onVideoFrame = onVideoFrame,
+        loadingArtwork = loadingArtwork,
+        onArtworkReady = onArtworkReady,
         incomingPalette = incomingPalette,
         onArtworkBounds = onArtworkBounds,
         transitionProgress = transitionProgress,
         artworkAlpha = artworkAlpha,
         swipe = swipe,
-        onArtworkSeam = onArtworkSeam,
         artworkRoom = artworkRoom,
+        prepareMotionBehindWarp = phoneTransition,
+        revealMotion = revealMotion,
+        onMotionReady = onMotionReady,
         artworkTop = artworkTop,
         modifier = Modifier
             .blur(backdropBlur)

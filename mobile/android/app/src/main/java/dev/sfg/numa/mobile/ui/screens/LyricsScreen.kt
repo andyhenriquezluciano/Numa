@@ -238,8 +238,8 @@ internal fun LyricLines(
                                     synced = synced,
                                     active = active,
                                     isAlternate = isAlternate,
-                                    accent = accent,
                                     positionMs = smoothPosition,
+                                    originalAccent = accent,
                                 )
                             } else if (line.words.isNotEmpty()) {
                                 TimedWords(
@@ -252,7 +252,7 @@ internal fun LyricLines(
                             } else {
                                 Text(
                                     text = line.text,
-                                    color = rose?.Text ?: Color.White,
+                                    color = if (active && synced) accent else rose?.Text ?: Color.White,
                                     textAlign = if (isAlternate) TextAlign.End else TextAlign.Start,
                                     modifier = Modifier.fillMaxWidth(),
                                     // Unsynced lyrics read as prose, matching desktop's smaller medium weight.
@@ -269,6 +269,7 @@ internal fun LyricLines(
                                     adlib = true,
                                     isAlternate = isAlternate,
                                     accent = accent,
+                                    baseColor = accent.takeIf { translated != null },
                                 )
                             }
                         }

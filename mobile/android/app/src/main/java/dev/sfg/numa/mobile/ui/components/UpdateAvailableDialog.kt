@@ -92,7 +92,7 @@ internal fun UpdateAvailableDialog(state: UpdateState.Available, onInstall: (Mob
                 .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale))
         }.getOrNull()
     }
-    val sections = remember(metadata.releaseNotes) { parseReleaseNoteSections(metadata.releaseNotes) }
+    val sections = remember(metadata.releaseNotes) { androidReleaseNoteSections(metadata.releaseNotes) }
     val totalChanges = remember(sections) { sections.sumOf { it.items.size } }
 
     GlassDialog(

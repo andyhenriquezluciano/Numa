@@ -19,6 +19,8 @@
 
 package dev.sfg.numa.mobile.app
 
+import dev.sfg.numa.mobile.model.creditedArtists
+
 import dev.sfg.numa.mobile.NumaGraph
 import dev.sfg.numa.mobile.artwork.TrackArtwork
 import dev.sfg.numa.mobile.model.Artist
@@ -130,11 +132,9 @@ internal class NowPlayingMetadata(
                         mutableArtistCredits.value = null
                         return@collectLatest
                     }
-                    val existing = track.artists
-                        .filter { it.id.isNotBlank() }
-                        .distinctBy { it.id }
+                    val existing = track.creditedArtists()
                     mutableArtistCredits.value = track.id to existing
-                    if (!track.playbackSource.equals("youtube", ignoreCase = true) || existing.size > 1) {
+                    if (!track.playbackSource.equals("youtube", ignoreCase = true) || (existing.size > 1 && existing.all { it.id.isNotBlank() })) {
                         return@collectLatest
                     }
                     delay(250)
@@ -142,7 +142,17 @@ internal class NowPlayingMetadata(
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { emptyList() }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (resolved.isNotEmpty()) mutableArtistCredits.value = track.id to resolved
+                    if (resolved.isNotEmpty()) {
+                        val byName = resolved.associateBy { it.name.trim().lowercase(java.util.Locale.ROOT) }
+                        val credits = if (track.artists.isEmpty()) resolved else existing.map { credit ->
+                            val fresh = byName[credit.name.trim().lowercase(java.util.Locale.ROOT)]
+                            if (fresh == null) credit else credit.copy(
+                                id = fresh.id.ifBlank { credit.id },
+                                artworkUrl = credit.artworkUrl.ifBlank { fresh.artworkUrl },
+                            )
+                        } + resolved.filter { fresh -> existing.none { it.name.trim().equals(fresh.name.trim(), true) } }
+                        mutableArtistCredits.value = track.id to credits
+                    }
                 }
         }
     }

@@ -332,9 +332,9 @@ class DownloadManager(
         return candidate
     }
 
-    fun refreshTrackArtwork(tracks: List<Track> = emptyList()) {
-        val byId = tracks.filter { it.id.isNotBlank() && it.artworkUrl.isNotBlank() }.associateBy { it.id }
+    fun refreshTrackArtwork(tracks: List<Track>, resolveMissing: Boolean = false) {
         scope.launch(Dispatchers.IO) {
+            val byId = tracks.filter { it.id.isNotBlank() && it.artworkUrl.isNotBlank() }.associateBy { it.id }
             val snapshot = mutableDownloads.value.values.filter { it.status == DownloadStatus.COMPLETED }
             for (item in snapshot) {
                 val id = item.track.id
@@ -342,7 +342,8 @@ class DownloadManager(
                 val remote = OfflineArtwork.usableArtworkUrl(byId[id]?.artworkUrl.orEmpty())
                     .ifBlank { OfflineArtwork.usableArtworkUrl(item.track.artworkUrl) }
                     .ifBlank {
-                        if (byId.isEmpty()) runCatching { artworkResolver(item.track)?.staticUrl.orEmpty() }.getOrDefault("")
+                        if (resolveMissing || byId.isEmpty()) runCatching { artworkResolver(item.track)?.staticUrl.orEmpty() }
+                            .onFailure { if (it is CancellationException) throw it }.getOrDefault("")
                         else ""
                     }
                 if (remote.isBlank()) continue

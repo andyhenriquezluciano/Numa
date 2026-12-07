@@ -44,7 +44,15 @@ data class PlaybackSnapshot(
     val playingVideo: Boolean = false,
     val sourcePlaylistId: String = "",
     val alphabeticalQueue: Boolean = false,
+    /** Local transport intent, including the time spent buffering. */
+    val playWhenReady: Boolean? = null,
 ) {
+    val isLoadingAudio: Boolean
+        get() = status == PlaybackStatus.BUFFERING || status == PlaybackStatus.LOADING
+
+    val showsPause: Boolean
+        get() = isPlaying || (isLoadingAudio && playWhenReady == true)
+
     val history: List<Track>
         get() = if (currentIndex > 0) queue.subList(0, currentIndex.coerceAtMost(queue.size)) else emptyList()
 

@@ -57,29 +57,6 @@ internal fun NumaNavigation(
     settings: dev.sfg.numa.mobile.model.NumaSettings,
     onOpenSearch: () -> Unit,
 ) {
-    val home by viewModel.home.collectAsStateWithLifecycle()
-    val detail by viewModel.detail.collectAsStateWithLifecycle()
-    val detailRefreshing by viewModel.detailRefreshing.collectAsStateWithLifecycle()
-    val detailArtwork by viewModel.detailArtwork.collectAsStateWithLifecycle()
-    val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
-    val artistImages by viewModel.artistImages.collectAsStateWithLifecycle()
-    val auth by viewModel.auth.collectAsStateWithLifecycle()
-    val discordStatus by viewModel.discordStatus.collectAsStateWithLifecycle()
-    val lastfmState by viewModel.lastfmState.collectAsStateWithLifecycle()
-    val listenBrainzState by viewModel.listenBrainzState.collectAsStateWithLifecycle()
-    val libraryFilter by viewModel.libraryFilter.collectAsStateWithLifecycle()
-    val localSnapshot by viewModel.localSnapshot.collectAsStateWithLifecycle()
-    val localBusy by viewModel.localLibrary.busy.collectAsStateWithLifecycle()
-    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
-    val downloadsList = androidx.compose.runtime.remember(downloads) { downloads.values.toList() }
-    val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
-    val downloadingTrackIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
-    val totalBytesUsed by viewModel.totalBytesUsed.collectAsStateWithLifecycle()
-    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
-    val isClearingCache by viewModel.isClearingCache.collectAsStateWithLifecycle()
-    val qobuzStatus by viewModel.qobuzStatus.collectAsStateWithLifecycle()
-    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     // Connect targets accept every queue command.
     val canControlQueue = true
     val canShuffle = true
@@ -106,6 +83,12 @@ internal fun NumaNavigation(
         popExitTransition = NavMotion.popExit,
     ) {
         composable(Routes.HOME) {
+            val home by viewModel.home.collectAsStateWithLifecycle()
+            val auth by viewModel.auth.collectAsStateWithLifecycle()
+            val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+            val downloadsList = androidx.compose.runtime.remember(downloads) { downloads.values.toList() }
+            val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
+            val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
             HomeScreen(
                 settings = settings,
                 state = home,
@@ -136,9 +119,30 @@ internal fun NumaNavigation(
             )
         }
         composable(Routes.LIBRARY) {
+            val libraryFilter by viewModel.libraryFilter.collectAsStateWithLifecycle()
+            val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+            val downloadsList = androidx.compose.runtime.remember(downloads) { downloads.values.toList() }
+            val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
+            val downloadingTrackIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+            val totalBytesUsed by viewModel.totalBytesUsed.collectAsStateWithLifecycle()
+            val localSnapshot by viewModel.localSnapshot.collectAsStateWithLifecycle()
+            val localBusy by viewModel.localLibrary.busy.collectAsStateWithLifecycle()
+            val auth by viewModel.auth.collectAsStateWithLifecycle()
             val libraryLoading by viewModel.libraryLoading.collectAsStateWithLifecycle(initialValue = false)
+            val localMetrics by viewModel.localMetrics.collectAsStateWithLifecycle()
+            val resetMetricsOnAccount by viewModel.canResetSharedMetrics.collectAsStateWithLifecycle(initialValue = false)
+            val metricsLibrary = androidx.compose.runtime.remember(library, localMetrics, libraryFilter, resetMetricsOnAccount) {
+                if (libraryFilter == dev.sfg.numa.mobile.model.LibraryFilter.METRICS && !resetMetricsOnAccount) {
+                    localMetrics?.applyTo(library.copy(
+                        playCounts = emptyMap(), listeningDays = emptyList(), listeningTotalMs = 0,
+                    )) ?: library
+                } else library
+            }
             LibraryScreen(
                 library = library,
+                metricsLibrary = metricsLibrary,
+                onResetMetrics = if (viewModel.canResetLocalMetrics) viewModel::resetMetrics else null,
+                resetMetricsOnAccount = resetMetricsOnAccount,
                 loading = libraryLoading,
                 filter = libraryFilter,
                 onFilterChange = viewModel::selectLibraryFilter,
@@ -161,6 +165,9 @@ internal fun NumaNavigation(
             )
         }
         composable(Routes.DOWNLOADS) {
+            val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+            val downloadsList = androidx.compose.runtime.remember(downloads) { downloads.values.toList() }
+            val totalBytesUsed by viewModel.totalBytesUsed.collectAsStateWithLifecycle()
             dev.sfg.numa.mobile.ui.screens.DownloadsScreen(
                 downloads = downloadsList,
                 totalBytesUsed = totalBytesUsed,
@@ -179,6 +186,15 @@ internal fun NumaNavigation(
             )
         }
         composable(Routes.SETTINGS) {
+            val auth by viewModel.auth.collectAsStateWithLifecycle()
+            val discordStatus by viewModel.discordStatus.collectAsStateWithLifecycle()
+            val lastfmState by viewModel.lastfmState.collectAsStateWithLifecycle()
+            val listenBrainzState by viewModel.listenBrainzState.collectAsStateWithLifecycle()
+            val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+            val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+            val isClearingCache by viewModel.isClearingCache.collectAsStateWithLifecycle()
+            val totalBytesUsed by viewModel.totalBytesUsed.collectAsStateWithLifecycle()
+            val qobuzStatus by viewModel.qobuzStatus.collectAsStateWithLifecycle()
             SettingsScreen(
                 settings = settings,
                 auth = auth,
@@ -221,6 +237,7 @@ internal fun NumaNavigation(
             )
         }
         composable(Routes.SETTINGS_HOME_LAYOUT) {
+            val auth by viewModel.auth.collectAsStateWithLifecycle()
             SettingsHomeLayout(
                 settings = settings,
                 auth = auth,
@@ -229,6 +246,7 @@ internal fun NumaNavigation(
             )
         }
         composable(Routes.LOGIN) {
+            val auth by viewModel.auth.collectAsStateWithLifecycle()
             NativeLoginScreen(
                 auth = auth,
                 onBegin = viewModel::beginSignIn,
@@ -243,6 +261,7 @@ internal fun NumaNavigation(
             )
         }
         composable(Routes.ACCOUNT_SWITCH) {
+            val auth by viewModel.auth.collectAsStateWithLifecycle()
             NativeLoginScreen(
                 auth = auth,
                 onBegin = viewModel::beginSignIn,
@@ -279,6 +298,13 @@ internal fun NumaNavigation(
             route = Routes.DETAIL,
             arguments = listOf(navArgument("id") { type = androidx.navigation.NavType.StringType }),
         ) { entry ->
+            val detail by viewModel.detail.collectAsStateWithLifecycle()
+            val detailRefreshing by viewModel.detailRefreshing.collectAsStateWithLifecycle()
+            val detailArtwork by viewModel.detailArtwork.collectAsStateWithLifecycle()
+            val artistImages by viewModel.artistImages.collectAsStateWithLifecycle()
+            val localSnapshot by viewModel.localSnapshot.collectAsStateWithLifecycle()
+            val downloadedTrackIds by viewModel.downloadedTrackIds.collectAsStateWithLifecycle()
+            val downloadingTrackIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
             val id = entry.arguments?.getString("id").orEmpty()
             // A restored navigation stack may recreate this screen after the
             // process state holder has been lost; reload its actual route id.

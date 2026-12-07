@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -121,6 +122,7 @@ class GlassScene internal constructor(
     internal val chromeBlur: Dp,
 ) {
     internal var snapshotConsumers by mutableStateOf(0)
+    internal var artworkConsumers by mutableIntStateOf(0)
     internal var snapshotOnly = false
     internal val snapshotCache = GlassSnapshotCache()
     internal var sceneRevision = 0L

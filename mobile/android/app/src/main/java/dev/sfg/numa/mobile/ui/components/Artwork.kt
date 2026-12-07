@@ -31,6 +31,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +63,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import androidx.compose.ui.graphics.painter.Painter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Size
@@ -106,6 +108,8 @@ fun RemoteArtwork(
     recoverySources: List<suspend () -> List<String>> = emptyList(),
     decodePixels: Int? = null,
     preferLargeVideoFrame: Boolean = false,
+    loadingArtwork: Painter? = null,
+    onArtworkReady: ((Painter) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val initialCandidates = remember(url, fallbackUrl, preferLargeVideoFrame) {
@@ -116,6 +120,7 @@ fun RemoteArtwork(
     var attempt by remember(initialCandidates, recoverySources) { mutableStateOf(0) }
     var recoveryIndex by remember(initialCandidates, recoverySources) { mutableStateOf(0) }
     val source = candidates.getOrNull(attempt)
+    var artworkReady by remember(source) { mutableStateOf(false) }
     val recover = recoverySources.getOrNull(recoveryIndex)
     if (source == null && recover != null) {
         LaunchedEffect(initialCandidates, recoverySources, recoveryIndex) {
@@ -131,12 +136,29 @@ fun RemoteArtwork(
         }
     }
     Box(modifier.background(NumaColors.Bark), contentAlignment = Alignment.Center) {
+        // Coil's request starts after measurement. Draw the retained cover from the first
+        // frame, including when metadata temporarily supplies no usable image URL.
+        if (loadingArtwork != null && !artworkReady) {
+            Image(
+                painter = loadingArtwork,
+                contentDescription = description.takeIf { source == null },
+                modifier = Modifier.matchParentSize(),
+                contentScale = contentScale,
+                alignment = alignment,
+            )
+        }
         if (source != null) {
             AsyncImage(
                 model = remember(context, source, decodePixels) { artworkRequest(context, source, decodePixels) },
                 contentDescription = description,
                 contentScale = contentScale,
                 alignment = alignment,
+                placeholder = loadingArtwork,
+                error = loadingArtwork,
+                onSuccess = {
+                    artworkReady = true
+                    onArtworkReady?.invoke(it.painter)
+                },
                 onError = { error ->
                     if (candidates.getOrNull(attempt) == error.result.request.data) attempt += 1
                 },
@@ -202,6 +224,9 @@ fun AnimatedArtworkVideo(
     onVideoAspect: ((Float) -> Unit)? = null,
     fitContent: Boolean = false,
     letterboxColor: Color = Color.Transparent,
+    onMotionReady: (() -> Unit)? = null,
+    firstFrameFadeMillis: Int = 400,
+    onMotionOpaque: ((Boolean) -> Unit)? = null,
 ) {
     if (url.isBlank()) return
     if (!rememberArtworkForeground()) return
@@ -213,6 +238,8 @@ fun AnimatedArtworkVideo(
     }
     val currentOnVideoAspect by rememberUpdatedState(onVideoAspect)
     val currentOnFrame by rememberUpdatedState(onFrame)
+    val currentOnMotionReady by rememberUpdatedState(onMotionReady)
+    val currentOnMotionOpaque by rememberUpdatedState(onMotionOpaque)
     val context = LocalContext.current
     var failed by remember(url) { mutableStateOf(false) }
     var firstFrameReady by remember(url) { mutableStateOf(false) }
@@ -274,6 +301,7 @@ fun AnimatedArtworkVideo(
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 firstFrameReady = true
+                currentOnMotionReady?.invoke()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -285,6 +313,8 @@ fun AnimatedArtworkVideo(
             override fun onPlayerError(error: PlaybackException) {
                 Log.w("AnimatedArtwork", "Animated artwork failed; retaining the still image: ${error.message}", error)
                 failed = true
+                currentOnMotionOpaque?.invoke(false)
+                currentOnMotionReady?.invoke()
             }
         }
         player.addListener(listener)
@@ -296,8 +326,9 @@ fun AnimatedArtworkVideo(
 
     val animatedAlpha by animateFloatAsState(
         targetValue = if (firstFrameReady) 1f else 0f,
-        animationSpec = tween(400),
+        animationSpec = tween(firstFrameFadeMillis),
         label = "AnimatedArtworkAlpha",
+        finishedListener = { currentOnMotionOpaque?.invoke(it == 1f) },
     )
 
     var playerView by remember(url) { mutableStateOf<PlayerView?>(null) }

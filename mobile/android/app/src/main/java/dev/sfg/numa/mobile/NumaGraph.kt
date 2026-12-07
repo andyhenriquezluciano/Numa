@@ -218,8 +218,8 @@ class NumaGraph(context: Context) {
                     snapshot.savedPlaylists.flatMap { it.tracks } +
                     snapshot.savedAlbums.flatMap { it.tracks } +
                     snapshot.recentlyPlayed,
+                resolveMissing = true,
             )
-            downloads.refreshTrackArtwork()
         }
         updates.checkForUpdates()
     }

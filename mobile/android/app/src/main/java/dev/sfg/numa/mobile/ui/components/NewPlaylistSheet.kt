@@ -21,23 +21,18 @@ package dev.sfg.numa.mobile.ui.components
 
 import dev.sfg.numa.mobile.ui.text.uiText
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import dev.sfg.numa.mobile.ui.screens.SettingsSegmented
-import dev.sfg.numa.mobile.ui.glass.desktopButtonSurface
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import dev.sfg.numa.mobile.ui.glass.GlassBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -69,6 +64,7 @@ internal fun NewPlaylistSheet(
     var title by remember { mutableStateOf("") }
     var local by remember { mutableStateOf(!youtubeAvailable) }
     val canCreate = title.isNotBlank()
+    val controlShape = MaterialTheme.shapes.medium
     GlassBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -82,6 +78,7 @@ internal fun NewPlaylistSheet(
                 options = listOf(false to "YouTube Music", true to uiText("On this phone", "En este teléfono")),
                 selected = local, onSelect = { local = it },
                 isEnabled = { it || youtubeAvailable },
+                segmentShape = controlShape,
             )
             Spacer(Modifier.height(16.dp))
             Text(
@@ -95,7 +92,7 @@ internal fun NewPlaylistSheet(
                 onValueChange = { title = it.take(150) },
                 label = { Text(stringResource(R.string.qol_playlist_name)) },
                 singleLine = true,
-                shape = RoundedCornerShape(20.dp),
+                shape = controlShape,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface, unfocusedTextColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
                     focusedBorderColor = LocalAccent.current,
