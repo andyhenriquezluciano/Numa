@@ -84,7 +84,9 @@ class NumaGraph(context: Context) {
     val networkMonitor = dev.sfg.numa.mobile.network.NetworkMonitor(context)
     val translationConditions = dev.sfg.numa.mobile.lyrics.translation.observeTranslationConditions(context, networkMonitor, applicationScope)
     val spotifyCanvas = dev.sfg.numa.mobile.spotify.SpotifyCanvasRepository(context, http, settings)
-    val artwork = ArtworkRepository(http, spotifyCanvas) { settings.settings.value.artworkSourceOrder }
+    val artwork = ArtworkRepository(http, spotifyCanvas, { networkMonitor.validatedConnection.value }) {
+        settings.settings.value.artworkSourceOrder
+    }
     private val downloadStore = DownloadStore(context) { settings.settings.value.downloadToSdCard }
     val lyrics: LyricsRepository = LyricsRepository(http, store = downloadStore,
         isOnlineProvider = { networkMonitor.isOnline.value }, sourceTrack = { track ->
@@ -221,7 +223,6 @@ class NumaGraph(context: Context) {
                 resolveMissing = true,
             )
         }
-        updates.checkForUpdates()
     }
 
     companion object {

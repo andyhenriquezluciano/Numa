@@ -67,6 +67,7 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
     private val local = LocalPlaybackController(application, viewModelScope)
     val videoPlayer: StateFlow<androidx.media3.common.Player?> = local.player
     private val nowPlaying = NowPlayingMetadata(graph, viewModelScope, local)
+    internal val nowPlayingArtwork = nowPlaying.artwork
     val musicVideo: StateFlow<MusicVideoState> =
         combine(nowPlaying.musicVideo, graph.streams.videoQuality, graph.settings.settings) { state, quality, settings ->
             val current = quality?.takeIf { it.videoId == state.videoId }
@@ -251,6 +252,7 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshHome()
+        viewModelScope.launch { graph.updates.checkOnLaunch(graph.networkMonitor.isOnline) }
         viewModelScope.launch {
             dev.sfg.numa.mobile.settings.NumaLanguage.language.drop(1).collect {
                 resetHome()
@@ -371,6 +373,13 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun next() = transport.next()
     fun previous() = transport.previous()
+
+    internal fun cachedMotionArtwork(track: Track): Boolean? {
+        val download = graph.downloads.downloads.value[track.id]
+        if (download?.cachedAnimatedArtworkVerticalUrl.orEmpty().isNotBlank() ||
+            download?.cachedAnimatedArtworkUrl.orEmpty().isNotBlank()) return true
+        return graph.artwork.cachedMotionArtwork(track)
+    }
     fun seek(positionMs: Long) = transport.seek(positionMs)
     fun toggleShuffle() {
         launcher.cancelBestMix()

@@ -25,7 +25,6 @@ import dev.sfg.numa.mobile.ui.glass.glassArtworkSource
 
 import dev.sfg.numa.mobile.ui.text.uiText
 
-import kotlin.math.abs
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -34,6 +33,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -51,26 +51,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
+import kotlin.math.abs
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -82,6 +86,7 @@ import dev.sfg.numa.mobile.model.Track
 import dev.sfg.numa.mobile.model.playerMotionArtwork
 import dev.sfg.numa.mobile.ui.components.AnimatedArtworkVideo
 import dev.sfg.numa.mobile.ui.components.KawarpArtworkBackdrop
+import dev.sfg.numa.mobile.ui.components.createKawarpArtworkEngine
 import dev.sfg.numa.mobile.ui.components.RemoteArtwork
 import dev.sfg.numa.mobile.ui.components.ArtworkPalette
 import dev.sfg.numa.mobile.ui.components.rememberArtworkPalette
@@ -117,14 +122,16 @@ fun FullBleedPlayerBackdrop(
     prepareMotionBehindWarp: Boolean = false,
     revealMotion: Boolean = true,
     onMotionReady: (() -> Unit)? = null,
+    onMotionUnavailable: (() -> Unit)? = null,
     artworkTop: Float = 0f,
     onNext: () -> Unit = {},
     onPrevious: () -> Unit = {},
     onLiked: () -> Unit = {},
     swipe: ArtworkSwipe? = null,
-    fullBleedStaticArtwork: Boolean = false,
+    allowFullBleed: Boolean = true,
     loadingArtwork: Painter? = null,
     onArtworkReady: ((Painter) -> Unit)? = null,
+    opaqueCoverBounds: (() -> Rect?)? = null,
 ) {
     val progress = transitionProgress.coerceIn(0f, 1f)
     val targetBottom = if (incomingPalette != null && progress in 0.001f..0.999f) {
@@ -160,8 +167,8 @@ fun FullBleedPlayerBackdrop(
     )
 
     val currentVideo = track.playerMotionArtwork()
-    val currentRich = (!warpedArtworkEnabled || prepareMotionBehindWarp) &&
-        ((animatedArtworkEnabled && currentVideo.isNotBlank()) || fullBleedStaticArtwork)
+    val currentRich = allowFullBleed && (!warpedArtworkEnabled || prepareMotionBehindWarp) &&
+        animatedArtworkEnabled && currentVideo.isNotBlank()
     val showRich = currentRich && revealMotion
     val fullBleedBlend = animateFloatAsState(
         targetValue = if (showRich) 1f else 0f,
@@ -169,18 +176,36 @@ fun FullBleedPlayerBackdrop(
         label = "FullBleedBackgroundBlend",
     )
     var lastRichTrack by remember { mutableStateOf(track) }
-    val motionKey = currentVideo
-    var motionReady by remember(motionKey, currentRich) { mutableStateOf(false) }
-    var motionOpaque by remember(motionKey, currentRich) { mutableStateOf(false) }
-    val waitsForVideo = prepareMotionBehindWarp && currentVideo.isNotBlank() &&
-        !dev.sfg.numa.mobile.ui.components.isGifArtwork(currentVideo)
-    if (currentRich && (!waitsForVideo || motionReady || lastRichTrack.id == track.id)) {
+    if (currentRich) {
         SideEffect { lastRichTrack = track }
     }
-    val frameTrack = lastRichTrack
-    val exitSwipeOffset = remember(currentRich, frameTrack.id) {
-        if (!currentRich && swipe?.handingOff == true) swipe.offsetFor(frameTrack.id) else 0f
+    val frameTrack = if (currentRich) track else lastRichTrack
+    val motionKey = frameTrack.playerMotionArtwork()
+    var motionReady by remember(motionKey) { mutableStateOf(false) }
+    var motionOpaque by remember(motionKey) { mutableStateOf(false) }
+    val waitsForVideo = prepareMotionBehindWarp && motionKey.isNotBlank() &&
+        !dev.sfg.numa.mobile.ui.components.isGifArtwork(motionKey)
+    val revealWithBackdrop = remember(motionKey, currentRich, prepareMotionBehindWarp) { waitsForVideo && !showRich }
+    val exitingPhoneMotion = prepareMotionBehindWarp && !currentRich && motionKey.isNotBlank()
+    LaunchedEffect(motionKey, currentRich, motionReady) {
+        if (currentRich && motionReady) onMotionReady?.invoke()
     }
+    // A warp used under the entering video may still contain that video's cover.
+    // Reveal a fresh warp beneath the departing video, then retain it for framed tracks.
+    var retainedWarpEngine by remember { mutableStateOf(lazy { createKawarpArtworkEngine() }) }
+    val returningWarpEngine = remember(exitingPhoneMotion) { lazy { createKawarpArtworkEngine() } }
+    val warpedEngine = if (exitingPhoneMotion) returningWarpEngine else retainedWarpEngine
+    if (exitingPhoneMotion) {
+        SideEffect { retainedWarpEngine = returningWarpEngine }
+    }
+    val warpTransition = updateTransition(warpedArtworkEnabled, label = "ArtworkWarpVisibility")
+    val warpOpacity = warpTransition.animateFloat(
+        transitionSpec = { tween(ARTWORK_REVEAL_MS) },
+        label = "ArtworkWarpAlpha",
+    ) { visible -> if (visible) 1f else 0f }
+    fun hasOpaqueWarp(): Boolean =
+        warpedArtworkEnabled && artworkAlpha == 1f && warpOpacity.value == 1f &&
+            track.artworkUrl.isNotBlank() && warpedEngine.isInitialized() && warpedEngine.value?.isReady == true
 
     BoxWithConstraints(
         modifier
@@ -210,19 +235,27 @@ fun FullBleedPlayerBackdrop(
                 } else Modifier
             )
             // Motion art scrims into flat deep, so the frame's lower edge meets the same colour.
-            .drawBehind {
-                val deep = animatedDeep.value
-                val blend = fullBleedBlend.value
-                if (blend >= 1f) {
-                    drawRect(deep)
-                } else {
-                    drawRect(
-                        smoothScrimBrush(
-                            from = lerp(animatedBottom.value, deep, blend),
-                            to = deep,
-                            startFraction = WASH_START,
-                        ),
-                    )
+            .drawWithCache {
+                var previousStart = Color.Unspecified
+                var previousEnd = Color.Unspecified
+                var brush: Brush? = null
+                onDrawBehind {
+                    // Leave animated colours unobserved while the opaque warp covers them.
+                    if (hasOpaqueWarp()) return@onDrawBehind
+                    val deep = animatedDeep.value
+                    val blend = fullBleedBlend.value
+                    if (blend >= 1f) {
+                        drawRect(deep)
+                    } else {
+                        val start = lerp(animatedBottom.value, deep, blend)
+                        val currentBrush = brush?.takeIf { start == previousStart && deep == previousEnd }
+                            ?: smoothScrimBrush(from = start, to = deep, startFraction = WASH_START).also {
+                                previousStart = start
+                                previousEnd = deep
+                                brush = it
+                            }
+                        drawRect(currentBrush)
+                    }
                 }
             },
     ) {
@@ -241,35 +274,37 @@ fun FullBleedPlayerBackdrop(
                     label = "PlayerAmbienceGlow",
                 )
             } else null
-            // Ambient wash of the cover's dominant colour, breathing while a track plays.
+            // Keep the radial shader and apply the breathing opacity when drawing it.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    animatedAccent.value.copy(alpha = glow?.value ?: 0.24f),
-                                    Color.Transparent,
-                                ),
-                                radius = AMBIENCE_RADIUS,
-                            ),
+                    .drawWithCache {
+                        val brush = Brush.radialGradient(
+                            colors = listOf(animatedAccent.value.copy(alpha = 1f), Color.Transparent),
+                            radius = AMBIENCE_RADIUS,
                         )
+                        onDrawBehind { drawRect(brush, alpha = glow?.value ?: 0.24f) }
                     },
             )
         }
 
-        AnimatedVisibility(
-            visible = warpedArtworkEnabled,
-            enter = fadeIn(tween(ARTWORK_REVEAL_MS)),
-            exit = fadeOut(tween(ARTWORK_REVEAL_MS)),
-        ) {
+        if (warpedArtworkEnabled || warpTransition.currentState || warpTransition.isRunning) {
+            val scene = dev.sfg.numa.mobile.ui.glass.LocalGlassScene.current
+            val coverInset = with(LocalDensity.current) { 24.dp.toPx() }
             KawarpArtworkBackdrop(
                 artworkUrl = track.artworkUrl,
                 isPlaying = isPlaying && warpedArtworkEnabled,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = artworkAlpha },
+                engine = warpedEngine.value,
+                opacity = { warpOpacity.value * artworkAlpha },
+                opaqueCoverBounds = opaqueCoverBounds?.let { bounds ->
+                    {
+                        bounds()?.takeIf {
+                            (scene?.artworkConsumers ?: 0) == 0 && (scene?.snapshotConsumers ?: 0) == 0 &&
+                                it.width > coverInset * 2 && it.height > coverInset * 2
+                        }?.deflate(coverInset)
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
@@ -279,14 +314,16 @@ fun FullBleedPlayerBackdrop(
             var videoAspect by remember(motionKey) { mutableStateOf<Float?>(null) }
             var lastVideoAspect by remember { mutableStateOf<Float?>(null) }
             if (currentRich && (motionReady || !waitsForVideo)) {
-                SideEffect { lastVideoAspect = videoAspect }
+                val rememberedAspect = videoAspect ?: guessedVideoAspect(track)
+                SideEffect { lastVideoAspect = rememberedAspect }
             }
             var lastArtworkRoom by remember { mutableStateOf(artworkRoom) }
             if (currentRich && artworkRoom != null) {
                 SideEffect { lastArtworkRoom = artworkRoom }
             }
             val frame = motionArtworkFrame(
-                (if (currentRich && (motionReady || !waitsForVideo)) videoAspect else lastVideoAspect)
+                videoAspect.takeIf { currentRich && (motionReady || !waitsForVideo) }
+                    ?: lastVideoAspect.takeIf { waitsForVideo || !currentRich }
                     ?: guessedVideoAspect(frameTrack),
                 constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(),
                 artworkTop, if (currentRich) artworkRoom else lastArtworkRoom,
@@ -296,37 +333,37 @@ fun FullBleedPlayerBackdrop(
                 visible = currentRich,
                 enter = if (prepareMotionBehindWarp) fadeIn(tween(0)) else {
                     fadeIn(tween(360)) +
-                        scaleIn(tween(390), initialScale = 0.94f, transformOrigin = motionAnchor)
+                        scaleIn(tween(390), initialScale = 0.98f, transformOrigin = motionAnchor)
                 },
                 exit = fadeOut(tween(ARTWORK_REVEAL_MS)) +
-                    scaleOut(tween(ARTWORK_REVEAL_MS), targetScale = 0.98f, transformOrigin = motionAnchor),
+                    scaleOut(tween(ARTWORK_REVEAL_MS), targetScale = 0.99f, transformOrigin = motionAnchor),
                 modifier = Modifier
                     .offset { IntOffset(frame.left.roundToInt(), frame.top.roundToInt()) }
                     .size(with(density) { frame.width.toDp() }, with(density) { frame.height.toDp() })
                     .align(Alignment.TopStart)
                     .clipToBounds()
                     .graphicsLayer {
-                        val shift = if (currentRich) swipe?.offsetFor(track.id) ?: 0f else exitSwipeOffset
-                        val swipeFraction = (abs(shift) / size.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        translationX = shift * 0.24f
                         // TextureView stays attached while the framed cover remains visible.
                         val reveal = if (prepareMotionBehindWarp && currentRich) fullBleedBlend.value else 1f
-                        val scale = 0.96f + 0.04f * reveal
+                        val scale = 0.985f + 0.015f * reveal
                         scaleX = scale
                         scaleY = scale
                         transformOrigin = motionAnchor
-                        alpha = reveal.coerceAtLeast(0.01f) * artworkAlpha * (1f - swipeFraction * 0.35f)
+                        alpha = reveal.coerceAtLeast(0.01f) * artworkAlpha
                     }
                     // Fade the scrim and artwork together. Drawing the scrim outside the
                     // layer would expose its dark edge while the decoder warms up.
                     .drawWithCache {
+                        val start = 0.62f
                         val scrim = smoothScrimBrush(
                             from = animatedDeep.value.copy(alpha = 0f), to = animatedDeep.value,
-                            startFraction = 0.62f, endFraction = 1f,
+                            startFraction = start, endFraction = 1f,
                         )
                         onDrawWithContent {
                             drawContent()
-                            drawRect(scrim)
+                            // Above the first stop the scrim is transparent. Keep the
+                            // original gradient coordinates while skipping that area.
+                            clipRect(top = size.height * start) { drawRect(scrim) }
                         }
                     }
                     .onGloballyPositioned {
@@ -336,92 +373,126 @@ fun FullBleedPlayerBackdrop(
                     },
             ) {
                 var lastFrameArtwork by remember { mutableStateOf<Painter?>(null) }
-                if (!motionOpaque || !showRich) {
-                    AnimatedContent(
-                        targetState = frameTrack,
-                        contentKey = { it.id },
-                        transitionSpec = {
-                            fadeIn(tween(280)) togetherWith fadeOut(tween(300))
-                        },
-                        label = "FullBleedArtworkTransition",
-                        modifier = Modifier.fillMaxSize(),
-                    ) { currentTrack ->
-                        // The cover draws back into the screen as the mix builds, then keeps
-                        // receding as it hands over while the arriving cover fades up at full
-                        // size behind it. The enter/exit state is what keeps the two apart: the
-                        // departing cover must not snap back to full size when the marker clears.
-                        // Qualified because the ambience animation above shadows the scope's name.
-                        val isArriving = this.transition.targetState == EnterExitState.Visible
-                        val liveScale = 1f - HANDOFF_SHRINK * transitionProgress.coerceIn(0f, 1f)
-                        val scale by animateFloatAsState(
-                            targetValue = if (isArriving) liveScale else 1f - DEPARTURE_SHRINK,
-                            animationSpec = tween(560),
-                            label = "ArtworkHandoffScale",
-                        )
-                        // Pulling away from the edges is what turns the full bleed into a card,
-                        // so the corners round in step with the shrink rather than on their own.
-                        val cornerRadius = (ARTWORK_CORNER_SPAN * (1f - scale)).coerceAtLeast(0f)
+                AnimatedContent(
+                    targetState = frameTrack,
+                    contentKey = { it.id },
+                    transitionSpec = {
+                        val bothAnimated = animatedArtworkEnabled &&
+                            initialState.playerMotionArtwork().isNotBlank() &&
+                            targetState.playerMotionArtwork().isNotBlank()
+                        // The incoming poster is already behind the outgoing one. On
+                        // consecutive motion covers, fade just the top layer so the
+                        // middle of the dissolve stays opaque and avoids a second layer.
+                        val enter = if (bothAnimated) fadeIn(tween(0)) else fadeIn(tween(340))
+                        (enter togetherWith fadeOut(tween(260, delayMillis = 80))).using(null)
+                    },
+                    label = "FullBleedArtworkTransition",
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (motionOpaque && animatedArtworkEnabled) 0f else 1f },
+                ) { currentTrack ->
+                    // The cover draws back into the screen as the mix builds, then keeps
+                    // receding as it hands over while the arriving cover fades up at full
+                    // size behind it. The enter/exit state is what keeps the two apart: the
+                    // departing cover must not snap back to full size when the marker clears.
+                    // Qualified because the ambience animation above shadows the scope's name.
+                    val isArriving = this.transition.targetState == EnterExitState.Visible
+                    val liveScale = 1f - HANDOFF_SHRINK * transitionProgress.coerceIn(0f, 1f)
+                    val handoffScale = animateFloatAsState(
+                        targetValue = if (isArriving) liveScale else 1f - DEPARTURE_SHRINK,
+                        animationSpec = tween(560),
+                        label = "ArtworkHandoffScale",
+                    )
+                    // Preserve the last drawn gesture offset while that poster fades out.
+                    val lastShift = remember(currentTrack.id) { FloatArray(1) }
 
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                // The departing cover stays on top, so the arriving one is revealed
-                                // filling the frame behind it rather than sliding over it.
-                                .zIndex(if (isArriving) 0f else 1f)
-                                .graphicsLayer {
-                                    scaleX = scale
-                                    scaleY = scale
-                                    shape = RoundedCornerShape(cornerRadius.dp)
-                                    clip = cornerRadius > 0.5f
-                                },
-                        ) {
-                            RemoteArtwork(
-                                url = currentTrack.artworkUrl,
-                                fallbackUrl = dev.sfg.numa.mobile.artwork.trackArtworkFallbackUrl(currentTrack),
-                                description = uiText("Artwork for ${currentTrack.title}", "Carátula de ${currentTrack.title}"),
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                loadingArtwork = (lastFrameArtwork ?: loadingArtwork)
-                                    .takeIf { currentTrack.id == frameTrack.id },
-                                onArtworkReady = {
-                                    if (currentTrack.id == frameTrack.id) {
-                                        lastFrameArtwork = it
-                                        if (currentRich) onArtworkReady?.invoke(it)
-                                    }
-                                },
-                            )
-                        }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            // The departing cover stays on top, so the arriving one is revealed
+                            // filling the frame behind it rather than sliding over it.
+                            .zIndex(if (isArriving) 0f else 1f)
+                            .graphicsLayer {
+                                if (isArriving && currentRich) {
+                                    lastShift[0] = swipe?.fullBleedOffsetFor(currentTrack.id) ?: 0f
+                                }
+                                transformFullBleedArtwork(lastShift[0], handoffScale.value)
+                            },
+                    ) {
+                        RemoteArtwork(
+                            url = currentTrack.artworkUrl,
+                            fallbackUrl = dev.sfg.numa.mobile.artwork.trackArtworkFallbackUrl(currentTrack),
+                            description = uiText("Artwork for ${currentTrack.title}", "Carátula de ${currentTrack.title}"),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            loadingArtwork = (lastFrameArtwork ?: loadingArtwork)
+                                .takeIf { currentTrack.id == frameTrack.id },
+                            onArtworkReady = {
+                                if (currentTrack.id == frameTrack.id) {
+                                    lastFrameArtwork = it
+                                    if (currentRich) onArtworkReady?.invoke(it)
+                                }
+                            },
+                        )
                     }
                 }
-                if (currentRich && animatedArtworkEnabled && currentVideo.isNotBlank()) {
-                    // Warm one decoder while the previous poster stays visible. The video has
-                    // its own opacity, so there is no swap through the arriving still.
-                    val firstFrameFade = if (prepareMotionBehindWarp && !showRich) 160 else ARTWORK_REVEAL_MS
+                if (animatedArtworkEnabled && motionKey.isNotBlank()) {
+                    // In a square-to-video change the whole backdrop already fades in.
+                    // On exit, retain the active video until this visibility transition ends.
+                    DisposableEffect(motionKey) {
+                        onDispose {
+                            motionReady = false
+                            motionOpaque = false
+                        }
+                    }
                     AnimatedArtworkVideo(
-                        url = currentVideo,
+                        url = motionKey,
                         active = isPlaying,
                         modifier = Modifier.fillMaxSize().graphicsLayer {
-                            val scale = 1f - HANDOFF_SHRINK * progress
-                            scaleX = scale
-                            scaleY = scale
-                            val corners = ARTWORK_CORNER_SPAN * (1f - scale)
-                            shape = RoundedCornerShape(corners.dp)
-                            clip = corners > 0.5f
+                            transformFullBleedArtwork(
+                                swipe?.fullBleedOffsetFor(frameTrack.id) ?: 0f,
+                                1f - HANDOFF_SHRINK * progress,
+                            )
                         },
                         fitContent = false,
                         letterboxColor = palette.top,
                         onFrame = onVideoFrame.takeIf { showRich },
+                        canSampleFrame = swipe?.let { gesture -> { gesture.atRest } },
                         onVideoAspect = { videoAspect = it },
                         onMotionReady = {
                             motionReady = true
-                            onMotionReady?.invoke()
                         },
-                        firstFrameFadeMillis = firstFrameFade,
+                        onMotionUnavailable = {
+                            motionReady = false
+                            onMotionUnavailable?.invoke()
+                        },
+                        firstFrameFadeMillis = if (revealWithBackdrop) 0 else ARTWORK_REVEAL_MS,
+                        settleOnReveal = prepareMotionBehindWarp && showRich,
                         onMotionOpaque = { motionOpaque = it },
+                        preferHd = true,
                     )
                 }
             }
         }
+    }
+}
+
+private fun GraphicsLayerScope.transformFullBleedArtwork(swipeOffset: Float, handoffScale: Float) {
+    val shift = swipeOffset * FULL_ARTWORK_SWIPE_TRAVEL
+    translationX = shift
+    if (shift == 0f || size.width <= 0f) {
+        transformOrigin = TransformOrigin.Center
+        scaleX = handoffScale
+        scaleY = handoffScale
+        val cornerRadius = (ARTWORK_CORNER_SPAN * (1f - handoffScale)).coerceAtLeast(0f)
+        clip = cornerRadius > 0.5f
+        if (clip) shape = RoundedCornerShape(cornerRadius.dp)
+    } else {
+        // Grow around the far edge by exactly the distance moved. The original near
+        // edge stays at the edge of the viewport while the image follows the gesture.
+        transformOrigin = TransformOrigin(if (shift > 0f) 1f else 0f, 0.28f)
+        val coverScale = 1f + abs(shift) / size.width
+        scaleX = coverScale
+        scaleY = coverScale
+        clip = false
     }
 }
 
@@ -450,16 +521,17 @@ private fun guessedVideoAspect(track: Track): Float =
 /** Where the palette wash starts ramping from the cover tone to the deep tone. */
 internal const val ARTWORK_REVEAL_MS = 340
 private const val WASH_START = 0.45f
+private const val FULL_ARTWORK_SWIPE_TRAVEL = 0.18f
 
 private const val TALL_ART_ASPECT = 0.75f
 
 private const val AMBIENCE_RADIUS = 1400f
 
 /** How far the cover has drawn back by the moment the two tracks hand over. */
-private const val HANDOFF_SHRINK = 0.14f
+private const val HANDOFF_SHRINK = 0.10f
 
 /** How far it keeps going once it is no longer the playing track. */
-private const val DEPARTURE_SHRINK = 0.22f
+private const val DEPARTURE_SHRINK = 0.14f
 
 /** Corner radius, in dp, the cover would reach if it shrank all the way to nothing. */
 private const val ARTWORK_CORNER_SPAN = 130f

@@ -79,14 +79,18 @@ internal class NowPlayingMetadata(
             combine(
                 targetPlayback.map { it.currentTrack },
                 graph.downloads.downloads,
-            ) { track, downloaded -> track to track?.id?.let(downloaded::get) }
+                graph.networkMonitor.validatedConnection,
+            ) { track, downloaded, connection -> Triple(track, track?.id?.let(downloaded::get), connection) }
                 .distinctUntilChanged { old, new ->
                     old.first?.id == new.first?.id &&
+                        old.first?.animatedArtworkUrl == new.first?.animatedArtworkUrl &&
+                        old.first?.animatedArtworkVerticalUrl == new.first?.animatedArtworkVerticalUrl &&
+                        old.third == new.third &&
                         old.second?.cachedAnimatedArtworkUrl == new.second?.cachedAnimatedArtworkUrl &&
                         old.second?.track?.artworkUrl == new.second?.track?.artworkUrl &&
                         old.second?.cachedAnimatedArtworkVerticalUrl == new.second?.cachedAnimatedArtworkVerticalUrl
                 }
-                .collectLatest { (track, downloaded) ->
+                .collectLatest { (track, downloaded, connection) ->
                     mutableArtwork.value = when {
                         track == null -> null
                         // The user's own cover and loop, never an online lookup.
@@ -104,7 +108,11 @@ internal class NowPlayingMetadata(
                             TrackArtwork(track.id, dev.sfg.numa.mobile.download.OfflineArtwork.usableArtworkUrl(track.artworkUrl), track.animatedArtworkUrl, track.animatedArtworkVerticalUrl)
                         else -> {
                             val fallback = TrackArtwork(track.id, graph.downloads.artworkUri(track))
-                            mutableArtwork.value = fallback
+                            if (connection == null) {
+                                mutableArtwork.value = fallback
+                                return@collectLatest
+                            }
+                            mutableArtwork.value = fallback.copy(resolving = true)
                             delay(250)
                             val resolved = graph.artwork.artwork(track)
                             kotlinx.coroutines.currentCoroutineContext().ensureActive()

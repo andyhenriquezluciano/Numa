@@ -60,7 +60,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -80,7 +79,6 @@ fun TabletPlayerBody(
     targets: PlaybackTargetState,
     lyrics: LoadState<List<dev.sfg.numa.mobile.model.LyricLine>>,
     /** Sampled by the caller from the full-bleed backdrop so both agree on the colour. */
-    lyricAccent: Color,
     /** The framed cover's bounds; on a tablet this, not the backdrop, is the cover you see. */
     onCoverBounds: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     transition: TransitionMarker?,
@@ -169,7 +167,6 @@ fun TabletPlayerBody(
                                     songId = track.id,
                                     onSeek = onSeek,
                                     contentPadding = PaddingValues(vertical = if (compact) 8.dp else 24.dp),
-                                    accent = lyricAccent,
                                 )
 
                                 LoadState.Loading -> LyricsNotice(uiText("Finding lyrics…", "Buscando letras…"), isLoading = true, loadingHorizontalPadding = 0.dp)

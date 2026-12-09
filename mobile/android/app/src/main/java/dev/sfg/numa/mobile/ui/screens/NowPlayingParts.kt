@@ -322,7 +322,9 @@ internal fun PlayerBackdropLayer(
     artworkRoom: Float? = null,
     revealMotion: Boolean = true,
     onMotionReady: (() -> Unit)? = null,
+    onMotionUnavailable: (() -> Unit)? = null,
     artworkTop: Float = 0f,
+    opaqueCoverBounds: (() -> Rect?)? = null,
 ) {
     // Full-bleed artwork background. Lyrics push it out of focus rather than
     // replacing it, so the song's colour still carries the screen.
@@ -383,7 +385,9 @@ internal fun PlayerBackdropLayer(
         prepareMotionBehindWarp = phoneTransition,
         revealMotion = revealMotion,
         onMotionReady = onMotionReady,
+        onMotionUnavailable = onMotionUnavailable,
         artworkTop = artworkTop,
+        opaqueCoverBounds = opaqueCoverBounds,
         modifier = Modifier
             .blur(backdropBlur)
             .then(if (isSplitModeFoldable) Modifier.fillMaxWidth(0.512f) else Modifier.fillMaxWidth()),

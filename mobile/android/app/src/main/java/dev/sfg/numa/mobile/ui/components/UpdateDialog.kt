@@ -36,20 +36,15 @@ fun UpdateDialog(
     onInstall: (MobileUpdateMetadata) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val progressVersion = when (state) {
-        is UpdateState.Downloading -> state.version
-        is UpdateState.Installing -> state.version
-        else -> null
-    }
+    val progressVersion = (state as? UpdateState.Installing)?.version
     var progressHidden by remember(progressVersion) { mutableStateOf(false) }
     when (state) {
-        UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate, UpdateState.CheckFailed -> Unit
+        UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate, UpdateState.CheckFailed,
+        is UpdateState.Downloading -> Unit
 
         is UpdateState.Available -> UpdateAvailableDialog(state, onInstall, onDismiss)
 
-        is UpdateState.Downloading -> if (!progressHidden) UpdateProgressDialog(state.version, installing = false) { progressHidden = true }
-
-        is UpdateState.Installing -> if (!progressHidden) UpdateProgressDialog(state.version, installing = true) { progressHidden = true }
+        is UpdateState.Installing -> if (!progressHidden) UpdateInstallingDialog(state.version) { progressHidden = true }
 
         is UpdateState.Failed -> UpdateFailedDialog(state, onDismiss)
 

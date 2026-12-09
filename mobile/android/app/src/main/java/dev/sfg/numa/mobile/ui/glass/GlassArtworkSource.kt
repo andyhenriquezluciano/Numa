@@ -2,6 +2,7 @@ package dev.sfg.numa.mobile.ui.glass
 
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.os.Trace
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -51,8 +52,13 @@ internal fun Modifier.glassArtworkSource(priority: Int = 10): Modifier = compose
             drawContent()
             return@drawWithContent
         }
-        full.record { this@drawWithContent.drawContent() }
-        drawLayer(full)
+        Trace.beginSection("NumaArtwork.recordGlassArtwork")
+        try {
+            full.record { this@drawWithContent.drawContent() }
+            drawLayer(full)
+        } finally {
+            Trace.endSection()
+        }
         val radius = DesktopGlass.BlurRadius.toPx() / source.scale
         if (radius != source.blurRadius) {
             sample.renderEffect = RenderEffect.createChainEffect(
@@ -78,7 +84,12 @@ internal fun DrawScope.drawGlassArtwork(scene: GlassScene, here: Offset, owner: 
     for (source in scene.artworkSources.sortedBy { it.priority }) {
         if (!glassArtworkMatchesOwner(source.owner, owner) || !source.recorded || !source.bounds.overlaps(pane)) continue
         translate(source.bounds.left - here.x, source.bounds.top - here.y) {
-            scale(source.scale, pivot = Offset.Zero) { drawLayer(source.sample) }
+            Trace.beginSection("NumaArtwork.drawGlassArtwork")
+            try {
+                scale(source.scale, pivot = Offset.Zero) { drawLayer(source.sample) }
+            } finally {
+                Trace.endSection()
+            }
         }
         drawn = true
     }

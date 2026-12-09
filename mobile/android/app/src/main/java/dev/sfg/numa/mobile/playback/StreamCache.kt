@@ -30,6 +30,8 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.ContentMetadataMutations
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import kotlin.math.roundToInt
@@ -86,6 +88,7 @@ class StreamCache(
         }
     }
     private val inFlight = ConcurrentHashMap<String, InFlightPrefetch>()
+    private val discarding = ConcurrentHashMap.newKeySet<String>()
     private val released = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
@@ -116,13 +119,18 @@ class StreamCache(
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
             .setCacheWriteDataSinkFactory(null)
-            .setCacheKeyFactory { spec -> cacheKey(spec.uri) }
+            .setCacheKeyFactory { spec ->
+                val key = spec.key ?: cacheKey(spec.uri)
+                // The read factory never writes. While an old writer shuts down,
+                // this key has no spans or cached length to feed into the retry.
+                if (key in discarding) "$key|bypass" else key
+            }
             // A corrupt or unreadable cache entry should cost a re-download, not playback.
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         writeFactory = CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
-            .setCacheKeyFactory { spec -> cacheKey(spec.uri) }
+            .setCacheKeyFactory { spec -> spec.key ?: cacheKey(spec.uri) }
             .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
         return readFactory
     }
@@ -132,6 +140,7 @@ class StreamCache(
     /** True when the whole track is already on disk, so nothing needs fetching. */
     fun isFullyCached(uri: Uri): Boolean {
         val key = cacheKey(uri)
+        if (key in discarding) return false
         val length = cache.getContentMetadata(key).get(
             androidx.media3.datasource.cache.ContentMetadata.KEY_CONTENT_LENGTH,
             C.LENGTH_UNSET.toLong(),
@@ -177,6 +186,7 @@ class StreamCache(
         // Local files are read straight from storage; copying them into the cache would only waste space.
         if (!MediaItemMapper.isNumaUri(uri)) return
         val key = cacheKey(uri)
+        if (key in discarding) return
         if (inFlight.containsKey(key) || isFullyCached(uri)) return
         val writers = InFlightPrefetch()
         if (inFlight.putIfAbsent(key, writers) != null) return
@@ -185,6 +195,7 @@ class StreamCache(
         prefetchExecutor.execute {
             val started = System.currentTimeMillis()
             try {
+                if (key in discarding) return@execute
                 writers.checkActive()
                 val length = resolveLength(uri, key)
                 writers.checkActive()
@@ -233,6 +244,7 @@ class StreamCache(
                 Log.w(TAG, "Prefetch of $uri failed", error)
             } finally {
                 inFlight.remove(key, writers)
+                finishDiscard(key)
             }
         }
     }
@@ -399,7 +411,40 @@ class StreamCache(
         for ((key, writers) in inFlight) {
             if (key in wanted) continue
             writers.cancel()
-            inFlight.remove(key, writers)
+        }
+    }
+
+    /** Bypass rejected bytes immediately. Remove them after all writes for this key have stopped. */
+    internal fun discard(uri: Uri) {
+        val key = cacheKey(uri)
+        if (!discarding.add(key)) return
+        val active = inFlight[key]
+        if (active != null) {
+            active.cancel()
+        } else {
+            prefetchExecutor.execute { finishDiscard(key) }
+        }
+    }
+
+    private fun finishDiscard(key: String) {
+        if (key !in discarding) return
+        synchronized(cache) {
+            if (key !in discarding || inFlight.containsKey(key)) return
+            try {
+                cache.removeResource(key)
+                val metadata = cache.getContentMetadata(key)
+                if (ContentMetadata.getContentLength(metadata) != C.LENGTH_UNSET.toLong() ||
+                    ContentMetadata.getRedirectedUri(metadata) != null
+                ) {
+                    val reset = ContentMetadataMutations()
+                        .remove(ContentMetadata.KEY_CONTENT_LENGTH)
+                        .remove(ContentMetadata.KEY_REDIRECTED_URI)
+                    cache.applyContentMetadataMutations(key, reset)
+                }
+                discarding.remove(key)
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not discard rejected cached audio", error)
+            }
         }
     }
 
@@ -412,6 +457,7 @@ class StreamCache(
     fun mediaDataSource(uri: Uri): MediaDataSource? {
         if (!::readFactory.isInitialized) return null
         val key = cacheKey(uri)
+        if (key in discarding) return null
         val spans = synchronized(cache) {
             val raw = cache.getCachedSpans(key)
             raw.filter { it.file != null && it.file!!.exists() }.sortedBy { it.position }

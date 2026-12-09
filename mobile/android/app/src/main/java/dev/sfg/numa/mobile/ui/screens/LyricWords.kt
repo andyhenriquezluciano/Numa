@@ -19,9 +19,8 @@
 
 package dev.sfg.numa.mobile.ui.screens
 
-import dev.sfg.numa.mobile.ui.theme.legibleOnDarkChrome
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
-import androidx.compose.ui.graphics.toArgb
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -82,12 +81,11 @@ private fun SmoothTimedWord(
     // Text owns layout, font loading and accessibility. Its cached layout is painted once;
     // the moving gradient never changes composition, text measurement or FlowRow placement.
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val rose = currentRosePine()
-    val textColor = baseColor ?: rose?.Text ?: Color.White
+    val textColor = baseColor ?: Color.White
     val sung = accent
     // Resting lines draw at full opacity; the line's layer applies the single rest dim.
     val unsungAlpha = when {
-        rose != null -> if (adlib) 0.72f else 0.78f
+        currentRosePine() != null -> if (adlib) 0.72f else 0.78f
         adlib -> ADLIB_UNSUNG_ALPHA
         else -> UNSUNG_ALPHA
     }
@@ -136,10 +134,3 @@ internal fun lyricWordProgress(word: LyricWord, positionMs: Float): Float {
 @Composable
 internal fun unsyncedLyricStyle() =
     MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium)
-
-/** Cover accent tuned for lyric fills. Grey covers keep desktop's warm white instead of the app accent. */
-internal fun Color.lyricAccent(): Color {
-    val hsl = FloatArray(3)
-    androidx.core.graphics.ColorUtils.colorToHSL(toArgb(), hsl)
-    return if (hsl[1] < 0.10f) Color(0xFFF0EEE7) else legibleOnDarkChrome()
-}

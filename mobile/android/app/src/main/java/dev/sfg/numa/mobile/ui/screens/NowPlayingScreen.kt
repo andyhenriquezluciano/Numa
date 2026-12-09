@@ -66,6 +66,7 @@ import dev.sfg.numa.mobile.ui.foldable.isFoldableActive
 import dev.sfg.numa.mobile.audio.isFoldableHardware
 import dev.sfg.numa.mobile.ui.theme.CanopyColors
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
+import androidx.compose.ui.graphics.Color
 
 /** Full player: backdrop, then the phone, tablet or foldable body, plus the collapse flight. */
 @Composable
@@ -131,6 +132,9 @@ fun NowPlayingScreen(
     videoPlayer: Player? = null,
     onToggleMusicVideo: () -> Unit = {},
     onVideoQuality: (Int) -> Unit = {},
+    artworkResolving: Boolean = false,
+    cachedMotionArtwork: (Track) -> Boolean? = { null },
+    onCoverageChanged: (androidx.compose.runtime.State<Boolean>?) -> Unit = {},
 ) {
     // Lyrics and the queue are modes of the player, not destinations, so their state lives here.
     // Only one can hold the panel at a time.
@@ -203,6 +207,14 @@ fun NowPlayingScreen(
         LocalWindowInfo.current.containerSize.width.toDp() >= 600.dp
     }
     val collapse = rememberPlayerCollapse(onBack)
+    val videoVisible = androidx.compose.runtime.rememberUpdatedState(musicVideo.playing)
+    val coversApp = remember(collapse) {
+        androidx.compose.runtime.derivedStateOf { !videoVisible.value && collapse.progress == 0f }
+    }
+    androidx.compose.runtime.DisposableEffect(coversApp) {
+        onCoverageChanged(coversApp)
+        onDispose { onCoverageChanged(null) }
+    }
     // Collapse progress is read only in layers and callbacks; reading it here would recompose
     // the whole player on every frame of the open and dismiss animations.
     val settledOpen = { collapse.progress == 0f }
@@ -264,28 +276,65 @@ fun NowPlayingScreen(
                 }
                 .background(rose?.Base ?: CanopyColors.PlayerBackdrop),
         ) {
-            // One sample feeds the backdrop and the lyrics, so sung words carry the same
-            // colour the artwork bleeds into rather than a second, squarer sample of the cover.
-            val verticalVideo = track.animatedArtworkVerticalUrl.ifBlank { track.animatedArtworkUrl }
-            val hasRichArtwork = rose == null && animatedArtworkEnabled && expandedAnimatedArtwork && verticalVideo.isNotBlank()
+            val motionEnabled = rose == null && animatedArtworkEnabled && expandedAnimatedArtwork
+            val trackVideo = track.animatedArtworkVerticalUrl.ifBlank { track.animatedArtworkUrl }
+            val waitingForArtwork = motionEnabled && !wideLayout && !isFoldable && trackVideo.isBlank() &&
+                !track.isLocal && artworkResolving && cachedMotionArtwork(track) != false
+            var lastFullBleedTrack by remember { mutableStateOf<Track?>(null) }
+            var waitingExpired by remember(track.id) { mutableStateOf(false) }
+            LaunchedEffect(track.id, waitingForArtwork) {
+                if (waitingForArtwork) {
+                    kotlinx.coroutines.delay(1_200)
+                    waitingExpired = true
+                }
+            }
+            // Metadata can publish the song before its motion URL arrives. Keep the
+            // outgoing video playing briefly so the square layout never flashes in between.
+            val backdropTrack = lastFullBleedTrack.takeIf { waitingForArtwork && !waitingExpired } ?: track
+            val verticalVideo = backdropTrack.animatedArtworkVerticalUrl.ifBlank { backdropTrack.animatedArtworkUrl }
+            val hasRichArtwork = motionEnabled && verticalVideo.isNotBlank()
             var lastPlayerArtwork by remember { mutableStateOf<Painter?>(null) }
             var videoFrame by remember(verticalVideo) { mutableStateOf<Bitmap?>(null) }
             var artworkRoom by remember { mutableStateOf<Float?>(null) }
             var framedArtworkBounds by remember { mutableStateOf<Rect?>(null) }
+            var framedCoverSettled by remember(track.id) { mutableStateOf(false) }
             var fullBleedWasVisible by remember { mutableStateOf(false) }
             var motionReady by remember(verticalVideo, hasRichArtwork) { mutableStateOf(false) }
+            var motionUnavailable by remember(verticalVideo, hasRichArtwork) { mutableStateOf(false) }
             val waitForMotion = remember(verticalVideo, hasRichArtwork) {
                 !wideLayout && !isFoldable && !fullBleedWasVisible && framedArtworkBounds != null &&
                     !dev.sfg.numa.mobile.ui.components.isGifArtwork(verticalVideo)
             }
-            val showRichArtwork = hasRichArtwork && (!waitForMotion || motionReady)
-            SideEffect { fullBleedWasVisible = showRichArtwork }
+            val showRichArtwork = hasRichArtwork && !motionUnavailable && (!waitForMotion || motionReady)
+            val keepDepartingCover = !showRichArtwork &&
+                ((waitingForArtwork && !waitingExpired) || (hasRichArtwork && waitForMotion && !motionUnavailable))
+            LaunchedEffect(track.id, showRichArtwork, panel) {
+                framedCoverSettled = false
+                if (!showRichArtwork && panel == PlayerPanel.NONE) {
+                    kotlinx.coroutines.delay(ARTWORK_REVEAL_MS.toLong())
+                    framedCoverSettled = true
+                }
+            }
+            SideEffect {
+                fullBleedWasVisible = showRichArtwork
+                if (backdropTrack.id == track.id) {
+                    lastFullBleedTrack = track.takeIf { showRichArtwork }
+                }
+            }
             var artworkTop by remember { mutableStateOf(0f) }
-            val palette = if (rose == null) rememberFullBleedPalette(track, videoFrame) else null
-            val lyricAccent = rose?.AccentInk ?: checkNotNull(palette).accent.lyricAccent()
+            val palette = if (rose == null) rememberFullBleedPalette(backdropTrack, videoFrame) else null
+            val lyricAccent = Color.White
+            val opaqueCoverBounds: (() -> Rect?)? = if (wideLayout || isFoldable || panel != PlayerPanel.NONE || showRichArtwork) {
+                null
+            } else {
+                {
+                    framedArtworkBounds
+                        ?.takeIf { framedCoverSettled && settledOpen() && swipe.atRest && activeMixProgress == 0f }
+                }
+            }
             if (palette != null) PlayerBackdropLayer(
-                track = track,
-                isPlaying = playback.isPlaying,
+                track = backdropTrack,
+                isPlaying = playback.isPlaying || (backdropTrack.id != track.id && playback.showsPause),
                 panel = panel,
                 wideLayout = wideLayout,
                 isFoldable = isFoldable,
@@ -310,8 +359,16 @@ fun NowPlayingScreen(
                 swipe = swipe.takeIf { !wideLayout && !isFoldable },
                 artworkRoom = artworkRoom,
                 revealMotion = showRichArtwork,
-                onMotionReady = { motionReady = true },
+                onMotionReady = {
+                    motionReady = true
+                    motionUnavailable = false
+                },
+                onMotionUnavailable = {
+                    motionReady = false
+                    motionUnavailable = true
+                },
                 artworkTop = artworkTop,
+                opaqueCoverBounds = opaqueCoverBounds,
             )
 
             if (isFoldable) {
@@ -375,7 +432,6 @@ fun NowPlayingScreen(
                     playback = playback,
                     targets = targets,
                     lyrics = lyrics,
-                    lyricAccent = lyricAccent,
                     onCoverBounds = { if (settledOpen()) onRestingCoverBounds(it) },
                     animatedArtworkEnabled = animatedArtworkEnabled,
                     liked = liked,
@@ -430,6 +486,9 @@ fun NowPlayingScreen(
                 lyrics = lyrics,
                 lyricAccent = lyricAccent,
                 hasRichArtwork = showRichArtwork,
+                keepDepartingCover = keepDepartingCover,
+                expandedMotionEnabled = motionEnabled,
+                cachedMotionArtwork = cachedMotionArtwork,
                 loadingArtwork = lastPlayerArtwork,
                 onArtworkReady = { lastPlayerArtwork = it },
                 animatedArtworkEnabled = animatedArtworkEnabled && !hasRichArtwork,

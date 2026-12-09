@@ -133,6 +133,18 @@ class UpdateDialogParserTest {
     }
 
     @Test
+    fun doesNotShowWindowsOnlyChangesOrTheDownloadPreamble() {
+        val markdown = """
+            [Descargar APK](https://example.com/Numa.apk)
+
+            ## Windows
+            - Mejora del instalador
+        """.trimIndent()
+
+        assertTrue(androidReleaseNoteSections(markdown).isEmpty())
+    }
+
+    @Test
     fun categorizesSecurityAndOtherSections() {
         assertEquals(ReleaseNoteCategory.SECURITY, categorizeSection("Security Updates"))
         assertEquals(ReleaseNoteCategory.NEW, categorizeSection("Added features"))
@@ -156,7 +168,7 @@ class UpdateDialogParserTest {
                 java.util.Locale.setDefault(java.util.Locale.forLanguageTag(language))
                 val sections = parseReleaseNoteSections(dev.sfg.numa.mobile.MobileChangelog.CURRENT_RELEASE_NOTES)
                 assertEquals(1, sections.size)
-                assertEquals(if (language == "en") "What's new" else "Novedades", sections[0].title)
+                assertEquals("Android", sections[0].title)
                 assertTrue(sections[0].items.isNotEmpty())
                 assertTrue(sections[0].items.all { it.isNotBlank() })
             }

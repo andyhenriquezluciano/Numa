@@ -42,6 +42,7 @@ data class TrackArtwork(
     val staticUrl: String = "",
     val videoUrl: String = "",
     val videoUrlVertical: String = "",
+    val resolving: Boolean = false,
 ) {
     val preferredVideoUrl: String get() = videoUrlVertical.ifBlank { videoUrl }
 }
@@ -56,6 +57,7 @@ data class TrackArtwork(
 class ArtworkRepository(
     http: OkHttpClient,
     private val spotifyCanvas: dev.sfg.numa.mobile.spotify.SpotifyCanvasRepository? = null,
+    private val validatedConnection: () -> Long? = { 0L },
     private val sourceOrder: () -> List<ArtworkSource> = { ArtworkSource.entries },
 ) {
     private val client: OkHttpClient = http.newBuilder()
@@ -69,17 +71,37 @@ class ArtworkRepository(
         .build()
 
     private data class Provider(val id: String, val baseUrl: String)
-    private val cache = artworkCache<TrackArtwork?>()
+    private data class CachedArtwork(val result: TrackArtwork?, val connection: Long)
+    private val cache = artworkCache<CachedArtwork>()
     private val staticCoverCache = artworkCache<List<String>>()
+
+    /** Null means the providers have not resolved this track yet. */
+    fun cachedMotionArtwork(track: Track): Boolean? {
+        val key = cacheKey(track, orderedSources())
+        return synchronized(cache) {
+            cache[key]?.takeIf { it.result.hasMotion() || it.connection == validatedConnection() }
+                ?.let { it.result.hasMotion() }
+        }
+    }
 
     suspend fun artwork(track: Track): TrackArtwork? = withContext(Dispatchers.IO) {
         if (track.title.isBlank() || track.artist.isBlank()) return@withContext null
         val order = orderedSources()
         val key = cacheKey(track, order)
         if (key.startsWith("::")) return@withContext null
-        synchronized(cache) { if (cache.containsKey(key)) return@withContext cache[key]?.copy(trackId = track.id) }
+        val connection = validatedConnection()
+        synchronized(cache) {
+            cache[key]?.takeIf { it.result.hasMotion() || it.connection == connection }?.let {
+                return@withContext it.result?.copy(trackId = track.id)
+            }
+        }
+        if (connection == null) return@withContext null
         val resolved = orderedArtwork(track, order)
-        synchronized(cache) { cache[key] = resolved }
+        synchronized(cache) {
+            if (resolved.hasMotion() || (validatedConnection() == connection && !cache[key]?.result.hasMotion())) {
+                cache[key] = CachedArtwork(resolved, connection)
+            }
+        }
         resolved
     }
 

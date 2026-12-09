@@ -69,9 +69,13 @@ data class ReleaseNoteSection(
 internal fun androidReleaseNoteSections(markdown: String): List<ReleaseNoteSection> {
     val sections = parseReleaseNoteSections(markdown)
     val android = sections.filter { it.title.equals("Android", ignoreCase = true) }
-    if (android.isNotEmpty()) return android
+    val candidates = if (android.isNotEmpty() || sections.any { it.title.equals("Windows", ignoreCase = true) }) {
+        android
+    } else {
+        sections
+    }
 
-    return sections.filterNot { it.title.equals("Windows", ignoreCase = true) }
+    return candidates
         .mapNotNull { section ->
             val items = section.items.filterNot { item ->
                 RELEASE_DOWNLOAD_LINKS.matches(item) &&

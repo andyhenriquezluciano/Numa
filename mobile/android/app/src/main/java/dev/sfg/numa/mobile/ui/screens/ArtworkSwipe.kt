@@ -67,6 +67,7 @@ class ArtworkSwipe internal constructor(private val scope: CoroutineScope) {
     private val settle = Animatable(0f)
     private var dragOffset by mutableFloatStateOf(0f)
     private var dragging by mutableStateOf(false)
+    private var recenteringDepartedCover by mutableStateOf(false)
     private var settleJob: Job? = null
 
     /** Set between a committed fling and the queue catching up, so the card skips its own fade. */
@@ -88,8 +89,14 @@ class ArtworkSwipe internal constructor(private val scope: CoroutineScope) {
     fun offsetFor(trackId: String, queueIndex: Int? = null): Float {
         val isDepartingTrack = trackId == departingTrackId &&
             (queueIndex == null || queueIndex == departingQueueIndex)
-        return if (handingOff && !isDepartingTrack) 0f else offset
+        return if (recenteringDepartedCover || (handingOff && !isDepartingTrack)) 0f else offset
     }
+
+    /** The outgoing video can still be visible while the new song resolves its artwork. */
+    fun fullBleedOffsetFor(trackId: String): Float =
+        if (recenteringDepartedCover && trackId == departingTrackId) settle.value else offsetFor(trackId)
+
+    fun coverTravel(offset: Float): Float = (abs(offset) / span).coerceIn(0f, 1f)
 
     fun drag(delta: Float, hasPrevious: Boolean, hasNext: Boolean) {
         if (!dragging) return
@@ -102,7 +109,8 @@ class ArtworkSwipe internal constructor(private val scope: CoroutineScope) {
     fun start() {
         if (handingOff) return
         settleJob?.cancel()
-        dragOffset = settle.value
+        dragOffset = if (recenteringDepartedCover) 0f else settle.value
+        recenteringDepartedCover = false
         dragging = true
     }
 
@@ -132,7 +140,7 @@ class ArtworkSwipe internal constructor(private val scope: CoroutineScope) {
             val destination = direction * span
             val remaining = (abs(destination - travelled) / span).coerceIn(0f, 1f)
             if (remaining > 0f) {
-                settle.animateTo(destination, tween((200 * remaining).toInt().coerceAtLeast(60)))
+                settle.animateTo(destination, tween((240 * remaining).toInt().coerceAtLeast(90)))
             }
             departingTrackId = trackId
             departingQueueIndex = queueIndex
@@ -145,9 +153,16 @@ class ArtworkSwipe internal constructor(private val scope: CoroutineScope) {
     }
 
     /** The queue has moved and the neighbour on screen is the current track, so recentre. */
-    suspend fun land() {
+    fun land() {
         settleJob?.cancel()
-        resetOffset()
+        // The new card is already centred. Only the departing full-bleed cover
+        // still follows this offset, easing back if it remains onscreen.
+        recenteringDepartedCover = true
+        handingOff = false
+        settleJob = scope.launch {
+            settle.animateTo(0f, tween(230))
+            recenteringDepartedCover = false
+        }
     }
 
     private suspend fun resetOffset() {
@@ -202,6 +217,9 @@ internal fun SwipeableCover(
     queueIndex: Int,
     previous: Track?,
     next: Track?,
+    revealBackdropOnPrevious: Boolean,
+    revealBackdropOnNext: Boolean,
+    departing: Boolean,
     fallbackArtwork: Painter?,
     onCurrentArtworkReady: ((Painter) -> Unit)?,
     modifier: Modifier = Modifier,
@@ -246,12 +264,18 @@ internal fun SwipeableCover(
         }
         Box(
             Modifier.graphicsLayer {
-                val offset = swipe.offsetFor(current.id, queueIndex)
+                val distance = if (departing) swipe.fullBleedOffsetFor(current.id)
+                    else swipe.offsetFor(current.id, queueIndex)
+                // A full-bleed destination has no square card to push into view.
+                // Keep the departing card visible until the new backdrop is ready.
+                val revealBackdrop = departing ||
+                    (distance < 0f && revealBackdropOnNext) || (distance > 0f && revealBackdropOnPrevious)
+                val offset = if (revealBackdrop) distance * BACKDROP_SWIPE_TRAVEL else distance
                 translationX = offset
-                val distance = (abs(offset) / (size.width + gap)).coerceIn(0f, 1f)
-                scaleX = 1f - NEIGHBOUR_SHRINK * distance
+                val travel = swipe.coverTravel(offset)
+                scaleX = 1f - NEIGHBOUR_SHRINK * travel
                 scaleY = scaleX
-                rotationZ = sign(offset) * TILT_DEGREES * distance
+                rotationZ = sign(offset) * TILT_DEGREES * travel
             },
         ) {
             content(currentArtwork ?: lastVisible ?: fallbackArtwork) {
@@ -267,6 +291,7 @@ private val CoverShape = RoundedCornerShape(22.dp)
 private val NEIGHBOUR_GAP = 28.dp
 private const val NEIGHBOUR_SHRINK = 0.08f
 private const val TILT_DEGREES = 2f
+private const val BACKDROP_SWIPE_TRAVEL = 0.22f
 private const val COMMIT_FRACTION = 0.35f
 private const val EDGE_RESISTANCE = 0.25f
 private const val HANDOFF_TIMEOUT_MS = 1_500L

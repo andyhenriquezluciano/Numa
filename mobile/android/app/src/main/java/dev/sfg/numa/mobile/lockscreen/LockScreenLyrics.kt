@@ -1,6 +1,10 @@
 package dev.sfg.numa.mobile.lockscreen
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -8,16 +12,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.sfg.numa.mobile.NumaGraph
 import dev.sfg.numa.mobile.model.LyricLine
 import dev.sfg.numa.mobile.model.PlaybackClock
 import dev.sfg.numa.mobile.model.PlaybackSnapshot
 import dev.sfg.numa.mobile.ui.text.uiText
-import dev.sfg.numa.mobile.ui.theme.currentRosePine
+import dev.sfg.numa.mobile.ui.screens.lyricTextStyle
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -27,7 +32,6 @@ internal fun LockScreenLyrics(
     graph: NumaGraph,
     modifier: Modifier = Modifier,
 ) {
-    val rose = currentRosePine()
     val track = state.currentTrack?.let { if (state.durationMs > 0) it.copy(durationMs = state.durationMs) else it }
     val lines by produceState<List<LyricLine>?>(null, track?.id, track?.durationMs) {
         value = null
@@ -60,16 +64,29 @@ internal fun LockScreenLyrics(
             text to next
         }
     }
-    Box(modifier, contentAlignment = Alignment.TopCenter) {
-        AnimatedContent(lyricState, label = "LockScreenLyric") { (line, upcoming) ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(line, color = rose?.Text ?: Color.White.copy(alpha = 0.9f),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (upcoming.isNotBlank()) Text(upcoming, color = rose?.SecondaryText ?: Color.White.copy(alpha = 0.5f),
-                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val activeStyle = lyricTextStyle().copy(fontSize = 19.sp, lineHeight = 24.sp)
+    val nextStyle = lyricTextStyle(adlib = true).copy(
+        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
+        lineHeight = MaterialTheme.typography.bodyMedium.lineHeight,
+    )
+    val (activeHeight, nextHeight) = with(LocalDensity.current) {
+        activeStyle.lineHeight.toDp() * 2 to nextStyle.lineHeight.toDp()
+    }
+    AnimatedContent(
+        targetState = lyricState,
+        modifier = modifier,
+        transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(130)) },
+        label = "LockScreenLyric",
+    ) { (line, upcoming) ->
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.fillMaxWidth().height(activeHeight), contentAlignment = Alignment.Center) {
+                Text(line, color = if (line == loadingText || line == unavailableText || line == "♪")
+                    Color.White.copy(alpha = 0.76f) else Color.White,
+                    style = activeStyle, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.fillMaxWidth().height(nextHeight), contentAlignment = Alignment.Center) {
+                Text(upcoming, color = Color.White.copy(alpha = 0.74f),
+                    style = nextStyle, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

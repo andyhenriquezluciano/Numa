@@ -27,10 +27,12 @@ internal class UpdateDownload(
     private val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     private var downloadId = -1L
     private var registered = false
+    private var progressJob: Job? = null
     private val destination = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Numa-${metadata.version}.apk")
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1) != downloadId) return
+            progressJob?.cancel()
             unregister()
             val pending = goAsync()
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -58,7 +60,7 @@ internal class UpdateDownload(
     }
 
     fun start() {
-        scope.launch {
+        progressJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) { if (destination.exists()) destination.delete() }
                 ContextCompat.registerReceiver(context, receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED)
@@ -68,8 +70,14 @@ internal class UpdateDownload(
                     .setTitle("Numa Update").setDescription("Downloading version ${metadata.version}")
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                     .setDestinationUri(Uri.fromFile(destination)).setAllowedOverMetered(true).setAllowedOverRoaming(true))
-                publish(UpdateState.Downloading(metadata.version))
-                delay(30 * 60 * 1000L)
+                withTimeoutOrNull(30 * 60 * 1000L) {
+                    while (isActive) {
+                        val progress = withContext(Dispatchers.IO) { readProgress() }
+                        ensureActive()
+                        publish(UpdateState.Downloading(metadata.version, progress))
+                        delay(1_000)
+                    }
+                }
                 unregister()
                 publish(UpdateState.Failed(metadata.version, "The update download timed out."))
                 if (downloadId >= 0) manager.remove(downloadId)
@@ -80,6 +88,15 @@ internal class UpdateDownload(
             }
         }
     }
+
+    private fun readProgress(): Int? = runCatching {
+        manager.query(DownloadManager.Query().setFilterById(downloadId))?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val received = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+            val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+            if (total > 0L) (100.0 * received / total).toInt().coerceIn(0, 100) else null
+        }
+    }.getOrNull()
 
     fun cancel() {
         unregister()

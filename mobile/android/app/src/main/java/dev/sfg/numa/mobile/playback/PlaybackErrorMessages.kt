@@ -19,8 +19,12 @@
 
 package dev.sfg.numa.mobile.playback
 
+import androidx.media3.common.C
+import androidx.media3.common.ParserException
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import dev.sfg.numa.mobile.ui.text.uiText
 
 /**
  * Turns a playback failure into something worth showing someone.
@@ -30,7 +34,22 @@ import androidx.media3.datasource.HttpDataSource
  * so the most specific explanation wins over the retry and backoff notes stacked on
  * top of it.
  */
-internal fun playbackErrorMessage(error: Throwable): String {
+internal fun playbackErrorMessage(error: Throwable, online: Boolean = true): String {
+    if (isMalformedPlaybackContainer(error)) {
+        return uiText(
+            "Could not read the audio for this track.",
+            "No se pudo leer el audio de esta canción.",
+        )
+    }
+    if (generateSequence(error) { it.cause }.any(::isPlaybackNetworkFailure)) {
+        return if (online) {
+            uiText("Could not connect to the music service. Try again.",
+                "No se pudo conectar con el servicio de música. Inténtalo de nuevo.")
+        } else {
+            uiText("You're offline. Connect to the internet to play this song.",
+                "Sin conexión. Conéctate a internet para reproducir esta canción.")
+        }
+    }
     var current: Throwable? = error
     while (current != null) {
         val msg = current.message.orEmpty()
@@ -53,17 +72,31 @@ internal fun playbackErrorMessage(error: Throwable): String {
         if (msg.contains("refused this track", ignoreCase = true)) {
             return "YouTube refused this track."
         }
-        if (
-            current is java.net.UnknownHostException ||
-                current is java.net.SocketTimeoutException
-        ) {
-            return "Network error: check your connection."
-        }
         current = current.cause
     }
     val fallback = error.cause?.message ?: error.message
     return fallback?.takeIf { it.isNotBlank() } ?: "Playback failed."
 }
+
+private fun isPlaybackNetworkFailure(error: Throwable): Boolean =
+    error is java.net.UnknownHostException ||
+        error is java.net.SocketTimeoutException ||
+        error is java.net.ConnectException ||
+        error is java.net.NoRouteToHostException ||
+        (error is PlaybackException && (
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        )) ||
+        error.message.orEmpty().contains("Unable to resolve host", ignoreCase = true)
+
+internal fun isMalformedPlaybackContainer(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }.any {
+        when (it) {
+            is PlaybackException -> it.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+            is ParserException -> it.contentIsMalformed && it.dataType == C.DATA_TYPE_MEDIA
+            else -> false
+        }
+    }
 
 /** Finds the CDN response code Media3 nests below its top-level playback exception. */
 @UnstableApi

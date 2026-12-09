@@ -11,10 +11,13 @@ import androidx.compose.ui.window.DialogWindowProvider
 fun GlassDialog(
     onDismissRequest: () -> Unit,
     properties: DialogProperties = DialogProperties(),
+    artworkOnlyBackdrop: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val snapshot = rememberModalGlassSnapshot(true)
-    CompositionLocalProvider(LocalGlassSnapshot provides snapshot, LocalContentColor provides DesktopGlass.Text) {
+    val snapshot = rememberModalGlassSnapshot(true, artworkOnlyBackdrop)
+    val capture = if (artworkOnlyBackdrop) GlassCapture.SCENE else LocalGlassCapture.current
+    CompositionLocalProvider(LocalGlassSnapshot provides snapshot, LocalContentColor provides DesktopGlass.Text,
+        LocalGlassCapture provides capture) {
         Dialog(onDismissRequest, properties) {
             val window = (LocalView.current.parent as? DialogWindowProvider)?.window
             SideEffect { window?.setDimAmount(0.4f) }

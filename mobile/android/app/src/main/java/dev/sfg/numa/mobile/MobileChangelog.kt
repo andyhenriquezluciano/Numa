@@ -29,20 +29,14 @@ object MobileChangelog {
     val CURRENT_RELEASE_NOTES: String
         get() = dev.sfg.numa.mobile.ui.text.uiText(
             """
-            ### What's new
-            - Crystal matches controls and icons to the song's artwork.
-            - Best Mix is available from playlists. Turning off Best Mix or Shuffle restores alphabetical queue order.
-            - Lyrics follow vocals more closely.
-            - Loading placeholders match the playlist and lyrics layouts.
-            - Cover cropping has a larger preview and a grid.
+            ### Android
+            - Fixed audio errors that could interrupt playback.
+            - Smoother track changes and artwork swipes, including in lock mode.
             """.trimIndent(),
             """
-            ### Novedades
-            - Cristal adapta los controles y los iconos al color de la canción.
-            - Mejor mezcla se activa desde la lista. Al salir de ese modo o de Aleatorio, la cola vuelve al orden alfabético.
-            - Las letras siguen más de cerca la voz.
-            - Los esqueletos de carga coinciden con el diseño de las listas y las letras.
-            - Recortar carátulas es más fácil con una vista más grande y una cuadrícula.
+            ### Android
+            - Corrección de errores de audio que podían interrumpir la reproducción.
+            - Mejor fluidez al cambiar de canción o deslizar la carátula, también en el modo bloqueo.
             """.trimIndent(),
         )
 }

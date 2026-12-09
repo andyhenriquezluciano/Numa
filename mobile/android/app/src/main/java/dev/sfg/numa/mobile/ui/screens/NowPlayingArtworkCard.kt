@@ -245,8 +245,8 @@ fun NowPlayingArtworkCard(
                     if (instantTrackChange) {
                         EnterTransition.None togetherWith ExitTransition.None
                     } else {
-                        fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(1, delayMillis = 240))
+                        fadeIn(tween(320, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(180, delayMillis = 140, easing = FastOutSlowInEasing))
                     }
                 },
                 label = "NowPlayingArtworkCardTransition",
@@ -279,6 +279,7 @@ private fun SquareAnimatedArtwork(
     AnimatedArtworkVideo(
         url = url,
         active = isPlaying,
+        preferHd = true,
         modifier = Modifier.fillMaxSize(),
     )
 }

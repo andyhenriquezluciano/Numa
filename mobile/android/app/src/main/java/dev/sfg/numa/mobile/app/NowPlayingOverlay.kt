@@ -59,6 +59,7 @@ fun NowPlayingOverlay(
     playerScene: dev.sfg.numa.mobile.ui.glass.GlassScene,
     open: Boolean,
     onOpenChange: (Boolean) -> Unit,
+    onCoverageChanged: (androidx.compose.runtime.State<Boolean>?) -> Unit,
     collapseBounds: Rect?,
     collapseArtworkBounds: Rect?,
     restingCoverBounds: Rect?,
@@ -79,6 +80,8 @@ fun NowPlayingOverlay(
     val currentTrack = playback.currentTrack ?: return
 
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
+    val artwork by viewModel.nowPlayingArtwork.collectAsStateWithLifecycle()
+    val matchingArtwork = artwork?.takeIf { it.trackId == currentTrack.id }
     val shareState by viewModel.shareState.collectAsStateWithLifecycle()
     val activeBitrate by viewModel.activeBitrate.collectAsStateWithLifecycle()
     val activeTrackIsQobuz by viewModel.activeTrackIsQobuz.collectAsStateWithLifecycle()
@@ -101,6 +104,11 @@ fun NowPlayingOverlay(
         dev.sfg.numa.mobile.ui.screens.LocalPlayerModeControlAllowed provides (!room.isActive || room.isHost)) {
     CompositionLocalProvider(LocalStreamDetail provides activeStreamDetail.copy(hiRes = activeStreamDetail.hiRes || currentTrack.hires)) {
         NowPlayingScreen(
+            onCoverageChanged = onCoverageChanged,
+            cachedMotionArtwork = viewModel::cachedMotionArtwork,
+            artworkResolving = matchingArtwork == null || matchingArtwork.resolving ||
+                (matchingArtwork.preferredVideoUrl.isNotBlank() &&
+                    currentTrack.animatedArtworkVerticalUrl.isBlank() && currentTrack.animatedArtworkUrl.isBlank()),
             modifier = modifier.glassSceneSource(playerScene),
             collapseBounds = collapseBounds,
             collapseArtworkBounds = collapseArtworkBounds,

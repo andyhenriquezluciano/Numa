@@ -19,7 +19,6 @@
 
 package dev.sfg.numa.mobile.ui.screens
 
-import dev.sfg.numa.mobile.ui.theme.currentRosePine
 
 
 
@@ -49,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +65,7 @@ import dev.sfg.numa.mobile.ui.components.SkeletonLayout
 internal fun LyricPeek(
     lyrics: LoadState<List<LyricLine>>,
     songId: String,
+    accent: Color,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -122,8 +121,11 @@ internal fun LyricPeek(
         ) { line ->
             Text(
                 text = line,
-                color = currentRosePine()?.SecondaryText ?: Color.White.copy(alpha = if (line == INSTRUMENTAL) 0.40f else 0.72f),
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = if (line == INSTRUMENTAL) Color.White.copy(alpha = 0.40f) else accent,
+                style = lyricTextStyle().copy(
+                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                    lineHeight = MaterialTheme.typography.bodyLarge.lineHeight,
+                ),
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

@@ -24,21 +24,25 @@ internal val LocalGlassSnapshot = staticCompositionLocalOf<GlassSnapshot?> { nul
 
 /** Cross-window textures follow the source scene while a menu is visible. */
 @Composable
-internal fun rememberModalGlassSnapshot(open: Boolean): GlassSnapshot? {
+internal fun rememberModalGlassSnapshot(open: Boolean, artworkOnly: Boolean = false): GlassSnapshot? {
     val scene = LocalGlassScene.current
-    var snapshot by remember(scene, open) { mutableStateOf<GlassSnapshot?>(null) }
+    var snapshot by remember(scene, open, artworkOnly) { mutableStateOf<GlassSnapshot?>(null) }
     DisposableEffect(scene, open) {
         if (open && scene != null) scene.snapshotConsumers++
         onDispose {
-            if (open && scene != null && --scene.snapshotConsumers == 0) scene.snapshotCache.clear()
+            if (open && scene != null && --scene.snapshotConsumers == 0) {
+                scene.snapshotCache.clear()
+                scene.artworkSnapshotCache.clear()
+            }
         }
     }
-    LaunchedEffect(scene, open) {
+    LaunchedEffect(scene, open, artworkOnly) {
         if (open && scene != null) {
+            val cache = if (artworkOnly) scene.artworkSnapshotCache else scene.snapshotCache
             while (isActive) {
                 withFrameNanos { }
-                if (scene.sceneRecorded) {
-                    snapshot = scene.snapshotCache.read(scene)
+                if (if (artworkOnly) scene.washRecorded else scene.sceneRecorded) {
+                    snapshot = cache.read(scene, artworkOnly)
                 }
                 delay(150)
             }
@@ -64,11 +68,13 @@ internal class GlassSnapshotCache {
     private var revision = -1L
     private var capturedAt = 0L
 
-    suspend fun read(scene: GlassScene): GlassSnapshot = mutex.withLock {
+    suspend fun read(scene: GlassScene, artworkOnly: Boolean): GlassSnapshot = mutex.withLock {
         val now = SystemClock.uptimeMillis()
-        value?.takeIf { revision == scene.sceneRevision || now - capturedAt < 150L }?.let { return@withLock it }
-        val version = scene.sceneRevision
-        GlassSnapshot(scene.sceneSample.toImageBitmap(), scene.sceneOrigin, scene.downscale).also {
+        val version = if (artworkOnly) scene.washRevision else scene.sceneRevision
+        value?.takeIf { revision == version || now - capturedAt < 150L }?.let { return@withLock it }
+        val layer = if (artworkOnly) scene.washSample else scene.sceneSample
+        val origin = if (artworkOnly) scene.washOrigin else scene.sceneOrigin
+        GlassSnapshot(layer.toImageBitmap(), origin, scene.downscale).also {
             value = it
             revision = version
             capturedAt = now

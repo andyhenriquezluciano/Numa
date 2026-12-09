@@ -344,7 +344,8 @@ class LocalPlaybackController(
         }
         override fun onPlayerError(error: PlaybackException) {
             Log.e(TAG, "listener.onPlayerError: ${error.errorCodeName} - ${error.message}", error)
-            lastError = playbackErrorMessage(error)
+            val online = dev.sfg.numa.mobile.NumaGraph.from(context).networkMonitor.validatedConnection.value != null
+            lastError = playbackErrorMessage(error, online = online)
             lastErrorItemId = controller?.currentMediaItem?.mediaId
             publish(controller, lastError)
         }

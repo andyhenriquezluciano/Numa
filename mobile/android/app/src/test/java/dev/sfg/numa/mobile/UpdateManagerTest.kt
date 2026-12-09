@@ -19,10 +19,51 @@
 
 package dev.sfg.numa.mobile
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UpdateManagerTest {
+
+    @Test fun launchWaitsForConnectionAndOffersPendingUpdate() = runTest {
+        val online = MutableStateFlow(false)
+        val state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+        val available = UpdateState.Available(MobileUpdateMetadata(version = "2.9.1", versionCode = 20080))
+        var checks = 0
+        val launch = launch {
+            checkPendingUpdateOnLaunch(online, state) {
+                checks++
+                state.value = available
+            }
+        }
+        testScheduler.runCurrent()
+        assertEquals(0, checks)
+        online.value = true
+        launch.join()
+        assertEquals(1, checks)
+        assertEquals(available, state.value)
+    }
+
+    @Test fun launchRetriesOnTemporaryFailureAndChecksAgainAfterDismissalOnANewLaunch() = runTest {
+        val online = MutableStateFlow(true)
+        val state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+        val available = UpdateState.Available(MobileUpdateMetadata(version = "2.9.1", versionCode = 20080))
+        var checks = 0
+        val check: () -> Unit = {
+            checks++
+            state.value = if (checks == 1) UpdateState.CheckFailed else available
+        }
+        checkPendingUpdateOnLaunch(online, state, check)
+        assertEquals(2, checks)
+        assertEquals(available, state.value)
+
+        state.value = UpdateState.Idle
+        checkPendingUpdateOnLaunch(online, state, check)
+        assertEquals(3, checks)
+        assertEquals(available, state.value)
+    }
 
     @Test fun previewIsNeverOfferedAsARealUpdate() {
         val preview = MobileUpdateMetadata(version = "9.0", versionCode = 99999, isPreview = true)

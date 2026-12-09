@@ -12,10 +12,12 @@ import dev.sfg.numa.mobile.ui.text.uiText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -42,10 +44,26 @@ sealed interface UpdateState {
     data object UpToDate : UpdateState
     data object CheckFailed : UpdateState
     data class Available(val metadata: MobileUpdateMetadata) : UpdateState
-    data class Downloading(val version: String) : UpdateState
+    data class Downloading(val version: String, val progressPercent: Int? = null) : UpdateState
     data class Failed(val version: String, val reason: String) : UpdateState
     data class Installing(val version: String) : UpdateState
     data class ConfirmInstall(val version: String, val sessionId: Int, val confirmation: Intent) : UpdateState
+}
+
+internal suspend fun checkPendingUpdateOnLaunch(
+    online: StateFlow<Boolean>,
+    state: StateFlow<UpdateState>,
+    check: () -> Unit,
+) {
+    online.first { it }
+    if ((state.value as? UpdateState.Available)?.metadata?.isPreview == true) return
+    check()
+    if (state.first { it != UpdateState.Checking } != UpdateState.CheckFailed) return
+
+    // The network can become available before DNS and the gateway are ready on Android startup.
+    delay(3_000)
+    online.first { it }
+    if (state.value == UpdateState.CheckFailed) check()
 }
 
 class UpdateManager(
@@ -61,6 +79,10 @@ class UpdateManager(
     val state: StateFlow<UpdateState> = mutableState.asStateFlow()
     private val checking = AtomicBoolean(false)
     private val installScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    internal suspend fun checkOnLaunch(online: StateFlow<Boolean>) {
+        if (BuildConfig.UPDATER_ENABLED) checkPendingUpdateOnLaunch(online, state, ::checkForUpdates)
+    }
 
     fun checkForUpdates() {
         // Debug and canary builds carry their own versionNameSuffix and applicationId; the
@@ -103,6 +125,7 @@ class UpdateManager(
     private fun fetchStableUpdateMetadata(): MobileUpdateMetadata? {
         val release = runCatching {
             val connection = URL("$githubReleasesUrl/latest").openConnection() as HttpURLConnection
+            connection.useCaches = false
             connection.setRequestProperty("Accept", "application/vnd.github+json")
             connection.setRequestProperty("User-Agent", "Numa-Android")
             connection.connectTimeout = 5000
@@ -121,6 +144,7 @@ class UpdateManager(
 
     private fun fetchLegacyUpdateMetadata(): MobileUpdateMetadata? = runCatching {
         val connection = URL(jsonUrl).openConnection() as HttpURLConnection
+        connection.useCaches = false
         connection.requestMethod = "GET"
         connection.connectTimeout = 5000
         connection.readTimeout = 5000
@@ -135,6 +159,7 @@ class UpdateManager(
 
     private fun fetchBetaUpdateMetadata(): MobileUpdateMetadata? = runCatching {
         val connection = URL(githubReleasesUrl).openConnection() as HttpURLConnection
+        connection.useCaches = false
         connection.requestMethod = "GET"
         connection.setRequestProperty("Accept", "application/vnd.github+json")
         connection.setRequestProperty("User-Agent", "Numa-Android")

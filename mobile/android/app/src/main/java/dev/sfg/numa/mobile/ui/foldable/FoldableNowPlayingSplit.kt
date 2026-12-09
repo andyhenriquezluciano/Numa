@@ -347,7 +347,6 @@ internal fun FoldableNowPlayingSplit(
                                 songId = track.id,
                                 onSeek = onSeek,
                                 contentPadding = PaddingValues(vertical = 16.dp),
-                                accent = lyricAccent,
                             )
                             LoadState.Loading -> LyricsNotice(uiText("Finding lyrics…", "Buscando letras…"), isLoading = true, loadingHorizontalPadding = 0.dp)
                             is LoadState.Empty -> LyricsNotice(lyrics.message, icon = Icons.Rounded.MusicNote)

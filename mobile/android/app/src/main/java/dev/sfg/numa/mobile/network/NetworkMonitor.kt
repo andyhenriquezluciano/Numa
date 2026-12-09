@@ -27,6 +27,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Observes network connectivity status in real-time.
@@ -37,6 +38,9 @@ class NetworkMonitor(context: Context) {
 
     private val _isOnline = MutableStateFlow(checkIsOnline())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+    private val _validatedConnection = MutableStateFlow<Long?>(null)
+    /** Identifier for the current period of verified internet access, or null while offline. */
+    val validatedConnection: StateFlow<Long?> = _validatedConnection.asStateFlow()
 
     fun checkIsOnline(): Boolean {
         val cm = connectivityManager ?: return false
@@ -59,6 +63,7 @@ class NetworkMonitor(context: Context) {
         val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         _isWifi.value = online && caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         _isOnline.value = online
+        updateValidatedConnection(caps)
         _isMetered.value = connectivityManager?.isActiveNetworkMetered == true
         return online
     }
@@ -71,6 +76,7 @@ class NetworkMonitor(context: Context) {
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                     if (network == connectivityManager.activeNetwork) {
                         _isOnline.value = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        updateValidatedConnection(capabilities)
                         _isMetered.value = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                         _isWifi.value = _isOnline.value && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     }
@@ -80,5 +86,10 @@ class NetworkMonitor(context: Context) {
         } catch (error: Exception) {
             Log.w("NetworkMonitor", "Could not register default network callback", error)
         }
+    }
+
+    private fun updateValidatedConnection(capabilities: NetworkCapabilities?) {
+        val validated = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        _validatedConnection.update { previous -> if (validated) previous ?: System.nanoTime() else null }
     }
 }

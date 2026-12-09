@@ -73,6 +73,7 @@ import dev.sfg.numa.mobile.model.PlaybackSnapshot
 import dev.sfg.numa.mobile.model.PlaybackTargetState
 import dev.sfg.numa.mobile.model.Track
 import dev.sfg.numa.mobile.model.TransitionMarker
+import dev.sfg.numa.mobile.model.playerMotionArtwork
 import dev.sfg.numa.mobile.ui.components.SmartCrossfadeBadge
 
 /**
@@ -88,6 +89,9 @@ internal fun PhonePlayerBody(
     lyricAccent: Color,
     /** Set when the backdrop already shows motion artwork, so no framed cover is drawn. */
     hasRichArtwork: Boolean,
+    keepDepartingCover: Boolean,
+    expandedMotionEnabled: Boolean,
+    cachedMotionArtwork: (Track) -> Boolean?,
     loadingArtwork: Painter?,
     onArtworkReady: (Painter) -> Unit,
     animatedArtworkEnabled: Boolean,
@@ -148,12 +152,15 @@ internal fun PhonePlayerBody(
     val onOpenAlbum = track.albumId.takeIf { it.isNotBlank() }
         ?.let { id -> onOpenCollection?.let { open -> { open(id) } } }
     val (previous, next) = playback.neighbours()
-    var lastFramedPosition by remember { mutableStateOf(track to playback.currentIndex) }
-    if (!hasRichArtwork) {
-        SideEffect { lastFramedPosition = track to playback.currentIndex }
+    fun canPreviewSquare(neighbour: Track): Boolean =
+        !expandedMotionEnabled || (neighbour.playerMotionArtwork().isBlank() &&
+            (neighbour.isLocal || cachedMotionArtwork(neighbour) == false))
+    val (squarePrevious, squareNext) = remember(previous, next, expandedMotionEnabled, cachedMotionArtwork) {
+        previous?.takeIf(::canPreviewSquare) to next?.takeIf(::canPreviewSquare)
     }
-    val richAfterSwipe = remember(hasRichArtwork, track.id, playback.currentIndex) {
-        hasRichArtwork && swipe.handingOff
+    var lastFramedPosition by remember { mutableStateOf<Pair<Track, Int>?>(null) }
+    if (!hasRichArtwork && !keepDepartingCover) {
+        SideEffect { lastFramedPosition = track to playback.currentIndex }
     }
     val swipeEnabled = gesturesEnabled && canControl && panel == PlayerPanel.NONE
     var bodyTop by remember { mutableStateOf(0f) }
@@ -236,7 +243,6 @@ internal fun PhonePlayerBody(
                         songId = track.id,
                         onSeek = onSeek,
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
-                        accent = lyricAccent,
                     )
 
                     LoadState.Loading -> LyricsNotice(uiText("Finding lyrics…", "Buscando letras…"), isLoading = true)
@@ -249,33 +255,35 @@ internal fun PhonePlayerBody(
                     visible = !hasRichArtwork,
                     enter = fadeIn(tween(ARTWORK_REVEAL_MS)) +
                         scaleIn(tween(ARTWORK_REVEAL_MS), initialScale = 0.98f),
-                    exit = fadeOut(tween(250)),
+                    exit = fadeOut(tween(ARTWORK_REVEAL_MS)),
                 ) {
-                    val (framedTrack, framedIndex) = if (hasRichArtwork && !richAfterSwipe) {
-                        lastFramedPosition
-                    } else {
-                        track to playback.currentIndex
-                    }
+                    // A video being prepared must never replace the departing frame
+                    // with its own square poster before it is revealed full bleed.
+                    val departing = lastFramedPosition.takeIf { hasRichArtwork || keepDepartingCover }
+                    val (framedTrack, framedIndex) = departing ?: (track to playback.currentIndex)
                     SwipeableCover(
                         swipe = swipe,
                         current = framedTrack,
                         queueIndex = framedIndex,
-                        previous = previous.takeUnless { hasRichArtwork },
-                        next = next.takeUnless { hasRichArtwork },
+                        previous = squarePrevious.takeIf { departing == null },
+                        next = squareNext.takeIf { departing == null },
+                        revealBackdropOnPrevious = previous != null && squarePrevious == null,
+                        revealBackdropOnNext = next != null && squareNext == null,
+                        departing = departing != null,
                         fallbackArtwork = loadingArtwork,
-                        onCurrentArtworkReady = onArtworkReady.takeUnless { hasRichArtwork },
+                        onCurrentArtworkReady = onArtworkReady.takeIf { departing == null },
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                     ) { loadingArtwork, onArtworkReady ->
                         NowPlayingArtworkCard(
                             track = framedTrack,
-                            incomingTrack = incomingTrack.takeUnless { hasRichArtwork },
+                            incomingTrack = incomingTrack.takeIf { departing == null },
                             outgoingTrack = outgoingTrack,
-                            transitionProgress = if (hasRichArtwork) 0f else mixProgress,
+                            transitionProgress = if (departing == null) mixProgress else 0f,
                             transitionStyle = transition?.style.orEmpty(),
-                            animatedArtworkEnabled = animatedArtworkEnabled && !hasRichArtwork,
+                            animatedArtworkEnabled = animatedArtworkEnabled && departing == null,
                             isPlaying = playback.isPlaying,
-                            onArtworkBounds = if (hasRichArtwork) null else onCoverBounds,
-                            instantTrackChange = swipe.handingOff || richAfterSwipe,
+                            onArtworkBounds = onCoverBounds.takeIf { departing == null },
+                            instantTrackChange = swipe.handingOff || departing != null,
                             loadingArtwork = loadingArtwork,
                             onArtworkReady = onArtworkReady,
                         )
@@ -325,7 +333,7 @@ internal fun PhonePlayerBody(
                 // The lyric preview may disappear while switching sources. Keep its area so
                 // the cover and the title do not jump during the swipe or track change.
                 Box(Modifier.height(peekHeight + 16.dp).padding(top = 16.dp)) {
-                    LyricPeek(lyrics = lyrics, songId = track.id, onOpen = onLyricsPanel)
+                    LyricPeek(lyrics = lyrics, songId = track.id, accent = lyricAccent, onOpen = onLyricsPanel)
                 }
             } else {
                 gap(24.dp)

@@ -20,6 +20,7 @@
 package dev.sfg.numa.mobile.ui.screens
 
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
+import dev.sfg.numa.mobile.ui.theme.playbackAccent
 
 
 
@@ -59,7 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.sfg.numa.mobile.model.LyricLine
-import dev.sfg.numa.mobile.ui.theme.CanopyColors
 import kotlinx.coroutines.delay
 
 /** Auto-scrolling, word-timed lyric list matching desktop fullscreen lyrics fidelity. */
@@ -70,8 +70,8 @@ internal fun LyricLines(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp, vertical = 32.dp),
-    accent: Color = CanopyColors.LyricActive,
 ) {
+    val accent = playbackAccent()
     val rose = currentRosePine()
     val context = androidx.compose.ui.platform.LocalContext.current
     val graph = remember(context) { dev.sfg.numa.mobile.NumaGraph.from(context) }
@@ -252,7 +252,7 @@ internal fun LyricLines(
                             } else {
                                 Text(
                                     text = line.text,
-                                    color = if (active && synced) accent else rose?.Text ?: Color.White,
+                                    color = if (active && synced) accent else Color.White,
                                     textAlign = if (isAlternate) TextAlign.End else TextAlign.Start,
                                     modifier = Modifier.fillMaxWidth(),
                                     // Unsynced lyrics read as prose, matching desktop's smaller medium weight.

@@ -3,9 +3,14 @@ package dev.sfg.numa.mobile.lockscreen
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import dev.sfg.numa.mobile.ui.screens.FullBleedPlayerBackdrop
+import dev.sfg.numa.mobile.ui.screens.ARTWORK_REVEAL_MS
 import dev.sfg.numa.mobile.ui.screens.rememberFullBleedPalette
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -24,6 +30,7 @@ import androidx.media3.common.util.UnstableApi
 import dev.sfg.numa.mobile.NumaGraph
 import dev.sfg.numa.mobile.artwork.TrackArtwork
 import dev.sfg.numa.mobile.model.PlaybackSnapshot
+import dev.sfg.numa.mobile.model.Track
 import dev.sfg.numa.mobile.model.clock
 import dev.sfg.numa.mobile.model.withoutClock
 import dev.sfg.numa.mobile.ui.components.*
@@ -38,6 +45,8 @@ import dev.sfg.numa.mobile.ui.text.uiText
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
 import dev.sfg.numa.mobile.ui.theme.LocalTrackAccent
 import dev.sfg.numa.mobile.ui.theme.asTrackAccent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 @UnstableApi
 @Composable
@@ -82,15 +91,34 @@ internal fun LockScreenContent(
                 .ifBlank { source.animatedArtworkVerticalUrl },
         )
     }
-    val motion by produceState<TrackArtwork?>(null, track?.id, animatedArtwork,
-        track?.animatedArtworkUrl, track?.animatedArtworkVerticalUrl) {
+    val connection by graph.networkMonitor.validatedConnection.collectAsState()
+    val resolvedMotion by produceState<Pair<String, TrackArtwork?>?>(null, track?.id, animatedArtwork,
+        track?.animatedArtworkUrl, track?.animatedArtworkVerticalUrl, connection) {
         value = null
-        if (animatedArtwork && track != null) value = if (
-            track.animatedArtworkUrl.isNotBlank() || track.animatedArtworkVerticalUrl.isNotBlank()
-        ) TrackArtwork(track.id, track.artworkUrl, track.animatedArtworkUrl, track.animatedArtworkVerticalUrl)
-        else runCatching { graph.artwork.artwork(track) }.getOrNull()
+        if (animatedArtwork && track != null) {
+            val motion = if (track.animatedArtworkUrl.isNotBlank() || track.animatedArtworkVerticalUrl.isNotBlank()) {
+                TrackArtwork(track.id, track.artworkUrl, track.animatedArtworkUrl, track.animatedArtworkVerticalUrl)
+            } else if (connection != null && !track.isLocal) {
+                try {
+                    graph.artwork.artwork(track)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
+            value = track.id to motion
+        }
     }
+    val motion = resolvedMotion?.takeIf { animatedArtwork && it.first == track?.id }?.second
     val cover = motion?.staticUrl.orEmpty().ifBlank { track?.artworkUrl.orEmpty() }
+    val coverKey = track?.id to cover
+    val currentCoverKey by rememberUpdatedState(coverKey)
+    // Keep the last decoded cover across framed and full-screen artwork while the next one loads.
+    var lastArtwork by remember(track != null) { mutableStateOf<Painter?>(null) }
+    val onArtworkReady: (Painter) -> Unit = { painter ->
+        if (coverKey == currentCoverKey) lastArtwork = painter
+    }
     val coverPalette = if (rose == null) rememberArtworkPalette(cover) else null
     val sampledAccent = coverPalette?.accent
     val accent = rose?.Rose ?: remember(sampledAccent) { sampledAccent?.asTrackAccent() ?: Color.White }
@@ -100,31 +128,74 @@ internal fun LockScreenContent(
         animatedArtworkVerticalUrl = motion?.preferredVideoUrl.orEmpty()
             .ifBlank { track.animatedArtworkVerticalUrl.ifBlank { track.animatedArtworkUrl } },
     )
-    val hasMotion = renderedTrack?.animatedArtworkVerticalUrl.orEmpty().isNotBlank()
-    val framed = rose != null || LockScreenPolicy.framedArtwork(animatedArtwork, expandedAnimatedArtwork, hasMotion)
+    val currentVideo = renderedTrack?.animatedArtworkVerticalUrl.orEmpty()
+    val expandedMotion = rose == null && expandedAnimatedArtwork
+    var lastExpandedTrack by remember { mutableStateOf<Track?>(null) }
+    val resolvingArtwork = animatedArtwork && expandedMotion && renderedTrack != null && !renderedTrack.isLocal &&
+        currentVideo.isBlank() && resolvedMotion?.first != renderedTrack.id && lastExpandedTrack != null
+    var holdExpired by remember(renderedTrack?.id) { mutableStateOf(false) }
+    LaunchedEffect(renderedTrack?.id, resolvingArtwork) {
+        if (resolvingArtwork) {
+            delay(1_200)
+            holdExpired = true
+        }
+    }
+    val backdropTrack = lastExpandedTrack.takeIf { resolvingArtwork && !holdExpired } ?: renderedTrack
+    val backdropVideo = backdropTrack?.animatedArtworkVerticalUrl.orEmpty()
+    val hasExpandedArtwork = !LockScreenPolicy.framedArtwork(animatedArtwork, expandedMotion, backdropVideo.isNotBlank())
+    var lastFramedTrack by remember { mutableStateOf<Track?>(null) }
+    var fullBleedWasVisible by remember { mutableStateOf(false) }
+    var motionReady by remember(backdropVideo, hasExpandedArtwork) { mutableStateOf(false) }
+    var motionUnavailable by remember(backdropVideo, hasExpandedArtwork) { mutableStateOf(false) }
+    val waitForFirstFrame = remember(backdropVideo, hasExpandedArtwork) {
+        hasExpandedArtwork && !fullBleedWasVisible && lastFramedTrack != null && !isGifArtwork(backdropVideo)
+    }
+    val showExpandedArtwork = hasExpandedArtwork && !motionUnavailable && (!waitForFirstFrame || motionReady)
+    val currentFramedTrack = renderedTrack?.copy(animatedArtworkUrl = motion?.videoUrl.orEmpty()
+        .ifBlank { renderedTrack.animatedArtworkUrl.ifBlank { renderedTrack.animatedArtworkVerticalUrl } })
+    val framedTrack = lastFramedTrack.takeIf { hasExpandedArtwork && !motionUnavailable } ?: currentFramedTrack
+    SideEffect {
+        fullBleedWasVisible = showExpandedArtwork
+        if (backdropTrack?.id == renderedTrack?.id) {
+            lastExpandedTrack = backdropTrack.takeIf { showExpandedArtwork }
+        }
+        if (!hasExpandedArtwork || motionUnavailable) lastFramedTrack = currentFramedTrack
+    }
     val warpSupported = rose == null && remember { dev.kawarp.KawarpEngine.isSupported() }
-    val warped = warpSupported && animatedBackground && (framed || !animatedArtwork || !hasMotion)
-    var videoFrame by remember(renderedTrack?.id) { mutableStateOf<Bitmap?>(null) }
+    val warped = warpSupported && animatedBackground && !showExpandedArtwork
+    var videoFrame by remember(backdropVideo) { mutableStateOf<Bitmap?>(null) }
     var controlsTop by remember { mutableStateOf<Float?>(null) }
     var headerBottom by remember { mutableStateOf(0f) }
     var backdropTop by remember { mutableStateOf(0f) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { backdropTop = it.positionInRoot().y }) {
         if (rose != null) {
             Box(Modifier.fillMaxSize().background(rose.Base))
-        } else if (renderedTrack != null) {
-            val palette = if (framed || !hasMotion) checkNotNull(coverPalette)
-                else rememberFullBleedPalette(renderedTrack, videoFrame)
+        } else if (backdropTrack != null) {
+            val palette = if (hasExpandedArtwork) rememberFullBleedPalette(backdropTrack, videoFrame)
+                else checkNotNull(coverPalette)
             FullBleedPlayerBackdrop(
-                track = renderedTrack,
-                isPlaying = active,
-                animatedArtworkEnabled = animatedArtwork && !framed,
+                track = backdropTrack,
+                isPlaying = LockScreenPolicy.animate(interactive, state.showsPause),
+                animatedArtworkEnabled = animatedArtwork,
                 palette = palette,
                 warpedArtworkEnabled = warped,
                 ambientGlowEnabled = !warped,
                 onVideoFrame = { videoFrame = it },
                 artworkRoom = controlsTop?.minus(backdropTop),
                 artworkTop = (headerBottom - backdropTop).coerceAtLeast(0f),
-                fullBleedStaticArtwork = !framed,
+                prepareMotionBehindWarp = true,
+                allowFullBleed = hasExpandedArtwork,
+                revealMotion = showExpandedArtwork,
+                onMotionReady = {
+                    motionReady = true
+                    motionUnavailable = false
+                },
+                onMotionUnavailable = {
+                    motionReady = false
+                    motionUnavailable = true
+                },
+                loadingArtwork = lastArtwork,
+                onArtworkReady = onArtworkReady.takeIf { backdropTrack.id == renderedTrack?.id },
             )
         } else {
             ArtworkBackdrop(checkNotNull(coverPalette), animated = false)
@@ -151,13 +222,20 @@ internal fun LockScreenContent(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (framed && renderedTrack != null) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !showExpandedArtwork && framedTrack != null,
+                    enter = fadeIn(tween(ARTWORK_REVEAL_MS)) +
+                        scaleIn(tween(ARTWORK_REVEAL_MS), initialScale = 0.98f),
+                    exit = fadeOut(tween(ARTWORK_REVEAL_MS)),
+                ) {
+                    val artworkTrack = framedTrack ?: return@AnimatedVisibility
                     NowPlayingArtworkCard(
-                        track = renderedTrack.copy(animatedArtworkUrl = motion?.videoUrl.orEmpty()
-                            .ifBlank { renderedTrack.animatedArtworkUrl.ifBlank { renderedTrack.animatedArtworkVerticalUrl } }),
+                        track = artworkTrack,
                         modifier = Modifier.size(minOf(maxWidth, maxHeight)),
-                        animatedArtworkEnabled = animatedArtwork && hasMotion,
+                        animatedArtworkEnabled = animatedArtwork && !hasExpandedArtwork,
                         isPlaying = active,
+                        loadingArtwork = lastArtwork,
+                        onArtworkReady = onArtworkReady.takeIf { artworkTrack.id == renderedTrack?.id },
                     )
                 }
             }
@@ -190,7 +268,7 @@ internal fun LockScreenContent(
                         state = state,
                         clock = clock,
                         graph = graph,
-                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 44.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp),
                     )
                 } else {
                     Spacer(Modifier.height(24.dp))
@@ -212,8 +290,8 @@ internal fun LockScreenContent(
                         accent = accent,
                     )
                 }
-                // Reserve the same space the destination bar uses in the full player.
-                Spacer(Modifier.height(PlayerDestinationsGap + PlayerDestinationsHeight))
+                // Reserve most of the destination-bar space while giving the lyrics room to grow.
+                Spacer(Modifier.height(PlayerDestinationsGap + PlayerDestinationsHeight - 30.dp))
             }
         }
     }
