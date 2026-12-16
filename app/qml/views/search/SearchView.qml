@@ -42,11 +42,15 @@ Item {
         ]
     readonly property int resultCount: sections.reduce((n, s) => n + (s.items || []).length, 0)
     readonly property var topResult: ((sections.find(s => s.key === "songs") || sections[0] || {}).items || [])[0] || ({})
-    readonly property color rowAccent: paletteColor("accent", "#cc56e8")
-    readonly property color rowAccentSoft: paletteColor("accentSoft", "#dc8ced")
-    function paletteColor(key, fallback) {
-        const value = (NumaPlaylist.palette || {})[key];
-        return value && value.length >= 3 ? Qt.rgba(value[0] / 255, value[1] / 255, value[2] / 255, 1) : fallback;
+    readonly property var visibleSections: {
+        if (!loading)
+            return sections;
+        const keys = filter !== "all" ? [filter]
+            : NumaNetwork.offline ? ["songs", "playlists"] : ["songs", "videos", "playlists"];
+        return keys.map(key => ({key: key, items: Array.from({length: filter === "all" ? 5 : 10}, () => ({}))}));
+    }
+    function isCurrent(media) {
+        return Boolean(media.id) && NumaPlayback.track.id === media.id;
     }
     function tint(color, alpha) { return Qt.rgba(color.r, color.g, color.b, alpha); }
     signal filterRequested(string filter)
@@ -64,7 +68,7 @@ Item {
         else if (m.type === "playlist") playlistRequested(m);
         else if (m.id && !m.unplayable) songRequested(m);
     }
-    onSectionsChanged: {
+    onVisibleSectionsChanged: {
         scroll.contentY = 0;
         resultEntrance.restart();
     }
@@ -78,7 +82,11 @@ Item {
     component Caption: Text {
         color: "#f2f0eb"; font.family: "Inter"; font.pixelSize: 12; elide: Text.ElideRight
     }
-    component Panel: Rectangle { radius: 13; color: "#10ffffff"; border.color: "#14ffffff" }
+    component Panel: RoundedSurfaceFrame { radius: 13; fillColor: "#10ffffff" }
+    component SkeletonShape: Rectangle {
+        radius: 4
+        color: root.tint(NumaAppearance.textColor, 0.14)
+    }
     component Options: Button {
         id: options
         HandCursor {}
@@ -140,7 +148,7 @@ Item {
     DetailFlickable {
         id: scroll
         anchors.top: tabs.bottom; anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
-        contentWidth: width; contentHeight: content.height + 20; visible: root.resultCount > 0
+        contentWidth: width; contentHeight: content.height + 20; visible: root.loading || root.resultCount > 0
         enabled: !root.loading
         Column {
             id: content
@@ -149,11 +157,18 @@ Item {
                 width: parent.width; height: root.width > 1000 ? 174 : 154; visible: root.filter === "all"
                 Button {
                     id: hero
+                    visible: !root.loading
                     HandCursor {}
                     anchors.fill: parent; anchors.margins: 12
                     onClicked: root.activate(root.topResult, "")
                     Accessible.name: root.topResult.title || ""
-                    background: Rectangle { radius: 8; color: hero.hovered ? "#08ffffff" : "transparent"; border.color: hero.activeFocus ? "#b8d4bd" : "transparent" }
+                    background: TrackRowSurface {
+                        radius: 8
+                        current: root.isCurrent(root.topResult)
+                        hovered: hero.hovered
+                        focused: hero.activeFocus
+                        hoverFill: "#08ffffff"
+                    }
                     contentItem: Item {
                         RoundedArtwork {
                             loadViewport: scroll
@@ -178,12 +193,28 @@ Item {
                         }
                     }
                 }
-                Options { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 10; media: root.topResult }
+                Loader {
+                    anchors.fill: parent; anchors.margins: 19
+                    active: root.loading && root.filter === "all"
+                    sourceComponent: Item {
+                        SkeletonShape { id: cover; width: height; height: parent.height; radius: 8 }
+                        Column {
+                            anchors.left: cover.right; anchors.leftMargin: 26
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter; spacing: 9
+                            SkeletonShape { width: Math.min(84, parent.width); height: 8 }
+                            SkeletonShape { width: Math.min(188, parent.width); height: 19 }
+                            SkeletonShape { width: Math.min(138, parent.width); height: 12 }
+                            SkeletonShape { width: Math.min(100, parent.width); height: 8 }
+                        }
+                    }
+                }
+                Options { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 10; media: root.topResult; visible: !root.loading }
             }
             Repeater {
                 model: [
-                    root.sections.filter(s => ["songs", "videos", "artists"].includes(s.key)),
-                    root.sections.filter(s => ["albums", "playlists"].includes(s.key))
+                    root.visibleSections.filter(s => ["songs", "videos", "artists"].includes(s.key)),
+                    root.visibleSections.filter(s => ["albums", "playlists"].includes(s.key))
                 ]
                 Flow {
                     id: group
@@ -203,12 +234,13 @@ Item {
                                 ? (group.width - (group.modelData.length - 1) * group.spacing) / Math.max(1, group.modelData.length)
                                 : group.width
                             height: !tiles && root.filter === "all" ? 320 : results.y + results.height + 10
-                            Caption { x: 12; y: 10; text: panel.modelData.title; font.pixelSize: 18; font.weight: Font.DemiBold }
+                            Caption { x: 12; y: 10; visible: !root.loading; text: panel.modelData.title || ""; font.pixelSize: 18; font.weight: Font.DemiBold }
+                            SkeletonShape { x: 12; y: 15; width: 82; height: 12; visible: root.loading }
                             Button {
                                 id: viewAll
                                 HandCursor {}
                                 anchors.right: parent.right; anchors.rightMargin: 10; y: 8; height: 26
-                                visible: root.filter === "all"
+                                visible: root.filter === "all" && !root.loading
                                 onClicked: root.filterRequested(panel.modelData.key)
                                 background: Rectangle { radius: 7; color: viewAll.hovered || viewAll.activeFocus ? "#18ffffff" : "transparent" }
                                 contentItem: Caption { text: qsTr("View all  ›"); color: "#c9cac2"; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter }
@@ -237,7 +269,7 @@ Item {
                                                 scroll.contentY = Math.min(scroll.contentHeight - scroll.height, topInContent + height - scroll.height);
                                         }
                                         onLoaded: {
-                                            if (!revealed && resultEntrance.running) {
+                                            if (!root.loading && !revealed && resultEntrance.running) {
                                                 opacity = 0;
                                                 revealEntry.start();
                                             }
@@ -250,10 +282,34 @@ Item {
                                         }
                                         readonly property bool video: panel.modelData.key === "videos"
                                         readonly property bool artist: panel.modelData.key === "artists"
-                                        readonly property bool current: Boolean(entry.modelData.id) && NumaPlayback.track.id === entry.modelData.id
+                                        readonly property bool current: root.isCurrent(modelData)
                                         width: panel.tiles ? (results.width - (panel.columns - 1) * results.spacing) / panel.columns : results.width
                                         height: panel.tiles ? width * (panel.coverGrid ? 1 : 0.66) + 70 : 54
-                                        sourceComponent: Item {
+                                        readonly property real artworkWidth: panel.tiles ? width : video ? 88 : 44
+                                        readonly property real artworkHeight: panel.tiles ? artworkWidth * (panel.coverGrid ? 1 : 0.66) : 44
+                                        sourceComponent: root.loading ? rowSkeleton : resultCard
+                                        Component {
+                                            id: rowSkeleton
+                                            Item {
+                                                objectName: "searchResultSkeleton"
+                                                SkeletonShape {
+                                                    id: placeholderArt
+                                                    x: panel.tiles ? 0 : 5; y: panel.tiles ? 0 : 5
+                                                    width: entry.artworkWidth
+                                                    height: entry.artworkHeight
+                                                    radius: entry.artist ? 22 : 6
+                                                }
+                                                Column {
+                                                    x: panel.tiles ? 0 : placeholderArt.x + placeholderArt.width + 12
+                                                    y: panel.tiles ? placeholderArt.height + 7 : 13
+                                                    width: Math.max(0, parent.width - x - 12)
+                                                    spacing: 6
+                                                    SkeletonShape { width: Math.min(170, parent.width * 0.65); height: 9 }
+                                                    SkeletonShape { width: Math.min(112, parent.width * 0.44); height: 7 }
+                                                }
+                                            }
+                                        }
+                                        property Component resultCard: Item {
                                             id: card
                                             objectName: "searchResultContent"
                                             Button {
@@ -263,24 +319,18 @@ Item {
                                                 onClicked: root.activate(entry.modelData, panel.modelData.key)
                                                 onActiveFocusChanged: if (activeFocus) entry.revealKeyboardFocus(focusReason)
                                                 Accessible.name: entry.modelData.title || ""
-                                                background: RoundedSurfaceFrame {
-                                                    radius: 10
-                                                    softGlow: entry.current || itemButton.hovered || resultOptions.rowMenuVisible
-                                                    showBorder: softGlow || itemButton.activeFocus
-                                                    fillColor: entry.current ? root.tint(root.rowAccent, itemButton.hovered || resultOptions.rowMenuVisible ? 0.22 : 0.14)
-                                                            : itemButton.hovered || resultOptions.rowMenuVisible ? "#16ffffff" : "transparent"
-                                                    border.color: entry.current ? root.tint(root.rowAccentSoft, itemButton.hovered || resultOptions.rowMenuVisible ? 0.52 : 0.34)
-                                                                : itemButton.hovered || resultOptions.rowMenuVisible || itemButton.activeFocus ? "#32ffffff" : "transparent"
-                                                    glowColor: entry.current ? root.rowAccentSoft : "#ffffff"
-                                                    Behavior on fillColor { ColorAnimation { duration: 110 } }
+                                                background: TrackRowSurface {
+                                                    current: entry.current
+                                                    hovered: itemButton.hovered || resultOptions.rowMenuVisible
+                                                    focused: itemButton.activeFocus
                                                 }
                                                 contentItem: Item {
                                                     RoundedArtwork {
                                                         loadViewport: scroll
                                                         id: art
                                                         x: panel.tiles ? 0 : 5; y: panel.tiles ? 0 : 5
-                                                        width: panel.tiles ? parent.width : entry.video ? 88 : 44
-                                                        height: panel.tiles ? width * (panel.coverGrid ? 1 : 0.66) : 44
+                                                        width: entry.artworkWidth
+                                                        height: entry.artworkHeight
                                                         radius: entry.artist ? 22 : 6; source: typeof NumaSync !== "undefined" && NumaSync.revision >= 0 && entry.modelData.type === "playlist" ? NumaSync.artworkFor(entry.modelData.playlistId || entry.modelData.browseId || entry.modelData.id || "", entry.modelData.thumbnail || "") : entry.modelData.thumbnail || ""
                                                         Duration { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 2; text: entry.video ? entry.modelData.duration || "" : "" }
                                                     }
@@ -326,19 +376,14 @@ Item {
     }
     Column {
         anchors.centerIn: parent; width: Math.min(parent.width - 48, 420); spacing: 14
-        opacity: root.resultCount === 0 ? 1 : 0; visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: Motion.normal; easing.type: Motion.enter } }
+        visible: !root.loading && root.resultCount === 0
         Caption {
             width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-            text: root.loading ? qsTr("Searching YouTube Music…") : root.errorMessage
+            text: root.errorMessage
                 || (root.query.trim() ? (NumaNetwork.offline ? qsTr("Nothing downloaded matches “%1”").arg(root.query.trim()) : qsTr("No results for “%1”").arg(root.query.trim()))
                     : NumaNetwork.offline ? qsTr("Search the songs and playlists saved on this computer")
                     : qsTr("Search for songs, videos, albums, artists, and playlists"))
             color: root.errorMessage ? "#e6a197" : "#b8b9b2"
-        }
-        LoadingSkeleton {
-            width: parent.width
-            loading: root.loading && root.resultCount === 0
         }
         Button { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Try again"); visible: !root.loading && Boolean(root.errorMessage); onClicked: root.retryRequested() }
     }

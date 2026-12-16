@@ -93,13 +93,11 @@ RowLayout {
             implicitHeight: navColumn.implicitHeight
 
             // One pill that glides between entries; the nav's own little curling stone.
-            Rectangle {
+            RoundedSurfaceFrame {
                 width: parent.width
                 height: 40
                 radius: 10
-                color: NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#20ffffff"
-                border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#30ffffff"
-                border.width: NumaAppearance.controlBorderWidth
+                fillColor: NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#20ffffff"
                 y: root.currentIndex * (height + navColumn.spacing)
                 Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                 Rectangle {
@@ -210,13 +208,23 @@ RowLayout {
         }
 
         ScrollView {
-            ScrollBar.vertical: ThemedScrollBar {}
             id: scroller
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: availableWidth
             clip: true
             Layout.bottomMargin: 18
+
+            ScrollBar.vertical: ThemedScrollBar {
+                parent: scroller
+                anchors.top: scroller.top
+                anchors.bottom: scroller.bottom
+                anchors.right: scroller.right
+                anchors.topMargin: 12
+                anchors.bottomMargin: 6
+                anchors.rightMargin: 8
+                z: 1
+            }
 
             Flickable {
                 id: sectionViewport

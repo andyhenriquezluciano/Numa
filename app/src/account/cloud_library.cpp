@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QUuid>
 #include <algorithm>
@@ -95,6 +96,25 @@ void CloudLibrary::syncNow() {
     m_debounce.stop(); m_retryAfterMs = 0;
     synchronize();
 }
+bool CloudLibrary::canResetMetrics() const {
+    return m_account->isSignedIn() && !m_owner.isEmpty() && m_owner == m_account->userId()
+        && m_data.value("supportsMetricsReset").toBool();
+}
+bool CloudLibrary::metricsResetPending() const {
+    return !m_data.value("pendingMetricsReset").toString().isEmpty();
+}
+void CloudLibrary::resetMetrics() {
+    if (!canResetMetrics() || metricsResetPending()) return;
+    m_data.insert("pendingMetricsReset", QUuid::createUuid().toString(QUuid::WithoutBraces));
+    if (!save()) {
+        m_data.remove("pendingMetricsReset");
+        emit changed();
+        return;
+    }
+    emit changed();
+    if (m_busy) retry();
+    else syncNow();
+}
 void CloudLibrary::fail(const QString &message) {
     m_busy = false; m_status = message;
     if (m_account->isSignedIn()) {
@@ -121,7 +141,10 @@ void CloudLibrary::toggleSaved(const QString &kind, const QVariantMap &media) {
 }
 bool CloudLibrary::isSaved(const QString &kind, const QString &id) const {
     if (kind == "playlist") return cloud::isPlaylistSaved(m_data.value("local").toObject(), id);
-    for (auto value : m_data.value("local").toObject().value(cloud::field(kind)).toArray()) if ((kind == "playlist" ? cloud::playlistId(value.toObject().value("id").toString()) : value.toObject().value("id").toString()) == (kind == "playlist" ? cloud::playlistId(id) : id)) return kind != "playlist" || !isHiddenPlaylist(id); return false;
+    const auto rows = m_data.value("local").toObject().value(cloud::field(kind)).toArray();
+    for (const auto &value : rows)
+        if (value.toObject().value("id").toString() == id) return true;
+    return false;
 }
 QVariantList CloudLibrary::visiblePlaylists(const QVariantList &items) const {
     return cloud::visibleMedia(items, m_data.value("local").toObject().value("hiddenPlaylistIds").toArray(), true);
@@ -130,7 +153,9 @@ QVariantList CloudLibrary::visibleSections(const QVariantList &sections) const {
     return cloud::visibleSections(sections, m_data.value("local").toObject().value("hiddenPlaylistIds").toArray());
 }
 bool CloudLibrary::isHiddenPlaylist(const QString &id) const {
-    for (auto value : m_data.value("local").toObject().value("hiddenPlaylistIds").toArray()) if (cloud::playlistId(value.toString()) == cloud::playlistId(id)) return true;
+    const auto key = cloud::playlistId(id);
+    for (const auto &value : m_data.value("local").toObject().value("hiddenPlaylistIds").toArray())
+        if (cloud::playlistId(value.toString()) == key) return true;
     return false;
 }
 void CloudLibrary::restoreDefaultPlaylists() {
@@ -188,15 +213,35 @@ void CloudLibrary::cacheCollection(const QVariantMap &detail) {
     m_data.insert("local", local); save(); ++m_revision; emit changed(); retry();
 }
 QVariantList CloudLibrary::section(const QString &kind) const {
-    QVariantList out; auto local = cloud::withoutLocalPlaylists(m_data.value("local").toObject());
-    auto rows = local.value(kind == "metrics" ? "playedTracks" : cloud::field(kind)).toArray();
+    const auto local = m_data.value("local").toObject();
+    const auto rows = local.value(kind == "metrics" ? "playedTracks" : cloud::field(kind)).toArray();
     const auto counts = local.value("playCounts").toObject();
-    const auto type = kind == "artists" ? "artist" : kind == "albums" ? "album" : kind == "playlists" ? "playlist" : "song";
-    for (auto value : rows) {
-        auto row = cloud::toDesktop(value.toObject(), type); const auto id = row.value("id").toString();
-        if (type == "playlist" && isHiddenPlaylist(id)) continue;
-        if (kind == "metrics") { const auto count = counts.value(id).toInt(); if (count < 1) continue; row.insert("listenCount", count); row.insert("subtitle", QString::number(count) + QStringLiteral(" escuchas · ") + row.value("artist").toString()); }
-        row.insert("thumbnail", artworkFor(id, row.value("thumbnail").toString())); out.append(row);
+    const bool playlists = kind == "playlists" || kind == "playlist";
+    const auto type = kind == "artists" ? "artist" : kind == "albums" ? "album" : playlists ? "playlist" : "song";
+    QSet<QString> hidden;
+    if (playlists) {
+        for (const auto &entry : local.value("hiddenPlaylistIds").toArray())
+            hidden.insert(cloud::playlistId(entry.toString()));
+    }
+    QVariantList out;
+    out.reserve(rows.size());
+    for (const auto &value : rows) {
+        const auto source = value.toObject();
+        const auto id = source.value("id").toString();
+        // Skip excluded collections before converting their full track lists.
+        if (playlists) {
+            const auto key = cloud::playlistId(id);
+            if (key.startsWith("local-playlist:") || source.value("source") == "local" || hidden.contains(key)) continue;
+        }
+        const int count = kind == "metrics" ? counts.value(id).toInt() : 0;
+        if (kind == "metrics" && count < 1) continue;
+        auto row = cloud::toDesktop(source, type);
+        if (kind == "metrics") {
+            row.insert("listenCount", count);
+            row.insert("subtitle", QString::number(count) + QStringLiteral(" escuchas · ") + row.value("artist").toString());
+        }
+        row.insert("thumbnail", artworkFor(id, row.value("thumbnail").toString()));
+        out.append(row);
     }
     if (kind == "metrics") std::stable_sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) { return a.toMap().value("listenCount").toInt() > b.toMap().value("listenCount").toInt(); });
     return out;

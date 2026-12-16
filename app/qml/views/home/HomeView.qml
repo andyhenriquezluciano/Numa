@@ -26,6 +26,7 @@ import QtQuick.Controls
 
 Item {
     id: root
+    readonly property bool waitingForFeed: NumaHome.loading && !(NumaHome.sections || []).length
 
     readonly property var feed: {
         const source = typeof NumaSync !== "undefined" && NumaSync.revision >= 0
@@ -136,6 +137,7 @@ Item {
         header: Item {
             width: scroll.width
             height: homeTitle.height + (carousel.visible ? 22 + carousel.height : 0) + 36
+                + (loadingShelf.active ? loadingShelf.height + 24 : 0)
 
             Text {
                 id: homeTitle
@@ -156,7 +158,8 @@ Item {
                 width: parent.width
                 height: implicitHeight
                 // A carousel of one is just a large, lonely card.
-                visible: root.features.length >= 2
+                visible: root.waitingForFeed || root.features.length >= 2
+                loading: root.waitingForFeed
                 features: root.features
                 onMediaRequested: function(media) {
                     root.openMedia(media);
@@ -172,6 +175,20 @@ Item {
                 }
                 onVerticalScrollRequested: function(delta, smooth) {
                     scroll.scrollBy(delta, smooth);
+                }
+            }
+
+            Loader {
+                id: loadingShelf
+                anchors.top: carousel.bottom
+                anchors.topMargin: 36
+                width: parent.width
+                active: root.waitingForFeed && root.visible
+                sourceComponent: ShelfView {
+                    section: ({ title: "", items: [] })
+                    loading: true
+                    homeStyle: true
+                    presentation: "songlist"
                 }
             }
 
@@ -232,21 +249,16 @@ Item {
         anchors.centerIn: parent
         width: Math.min(parent.width - 48, 400)
         spacing: 16
-        visible: root.feed.length === 0
+        visible: root.feed.length === 0 && !root.waitingForFeed
 
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            text: NumaHome.loading ? qsTr("Loading your music…") : NumaHome.errorMessage || qsTr("Your music home is empty. Refresh to try again.")
+            text: NumaHome.errorMessage || qsTr("Your music home is empty. Refresh to try again.")
             color: "#a4adb1"
             font.family: "Inter"
             font.pixelSize: 13
-        }
-
-        LoadingSkeleton {
-            width: parent.width
-            loading: NumaHome.loading && root.feed.length === 0
         }
 
         Button {

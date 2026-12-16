@@ -20,6 +20,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import ".."
 
 // Single-line text input used by the integration cards.
 TextField {
@@ -35,10 +36,9 @@ TextField {
     font.family: "Inter"
     font.pixelSize: 13
 
-    background: Rectangle {
+    background: RoundedSurfaceFrame {
         radius: 10
-        color: NumaAppearance.rosePine ? NumaAppearance.surfaceColor : "#1b201c"
-        border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : field.activeFocus ? "#c4a7e7" : "#3a413b"
-        border.width: NumaAppearance.controlBorderWidth
+        fillColor: NumaAppearance.rosePine ? NumaAppearance.surfaceColor : "#1b201c"
+        border.color: field.activeFocus ? NumaAppearance.accentColor : outlineColor
     }
 }

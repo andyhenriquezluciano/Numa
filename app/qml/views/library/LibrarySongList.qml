@@ -29,6 +29,7 @@ Item {
     property alias navigationScroll: list
 
     property var tracks: []
+    property bool loading: false
     property string sortKey
     property bool sortDescending: false
     property string emptyText
@@ -45,11 +46,10 @@ Item {
     }
 
     // Same recipe as the settings panels, so every glass surface agrees.
-    Rectangle {
+    RoundedSurfaceFrame {
         anchors.fill: parent
         radius: 16
-        color: "#0affffff"
-        border.color: "#1cffffff"
+        fillColor: "#0affffff"
     }
 
     CollectionTrackHeader {
@@ -89,6 +89,8 @@ Item {
             trackIndex: index
             showArtwork: true
             showAlbum: true
+            accentColor: NumaAppearance.textColor
+            accentSoftColor: NumaAppearance.textColor
             onClicked: root.trackRequested(row.modelData, row.index)
             onAlbumRequested: function(album) { root.albumRequested(album); }
             onArtistRequested: function(artist) { root.artistRequested(artist); }
@@ -96,10 +98,21 @@ Item {
         }
     }
 
+    LoadingSkeleton {
+        x: list.x
+        y: list.y
+        width: list.width
+        loading: root.loading && root.tracks.length === 0
+        immediate: true
+        trackRows: true
+        showAlbum: true
+        trackRowCount: Math.min(list.count || Infinity, Math.ceil(list.height / 60))
+    }
+
     Text {
         anchors.centerIn: parent
         width: Math.min(parent.width - 48, 440)
-        visible: root.tracks.length === 0
+        visible: root.tracks.length === 0 && !root.loading
         text: root.emptyText
         color: root.emptyColor
         font.family: "Inter"

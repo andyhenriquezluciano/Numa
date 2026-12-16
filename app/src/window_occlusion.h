@@ -22,6 +22,7 @@
 #include <QAbstractNativeEventFilter>
 #include <QObject>
 #include <QPointer>
+#include <QRect>
 #include <QTimer>
 
 class QWindow;
@@ -38,11 +39,14 @@ public:
 
     void setWindow(QWindow *window);
     [[nodiscard]] bool occluded() const { return m_occluded; }
+    [[nodiscard]] bool externalFullscreen() const { return m_externalFullscreen; }
+    static bool isFullscreenFrame(const QRect &frame, const QRect &monitor, bool framedMaximized);
 
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
 
 signals:
     void occludedChanged();
+    void externalFullscreenChanged();
 
 private:
     void setOccluded(bool value);
@@ -52,5 +56,6 @@ private:
     QPointer<QWindow> m_window;
     QTimer m_timer;
     bool m_occluded{false};
+    bool m_externalFullscreen{false};
     bool m_filterInstalled{false};
 };

@@ -45,6 +45,19 @@ Rectangle {
     property double previousAudioPosition: -1
     property bool audioWasPlaying: false
     readonly property var video: videoLoader.item
+    readonly property bool powerSaving: NumaWindowState.fullscreenSavings
+    onPowerSavingChanged: {
+        if (powerSaving) {
+            pictureResume.stop();
+            if (video)
+                video.pause();
+        } else {
+            initialPictureSeek = true;
+            previousAudioPosition = -1;
+            lastFrameAt = Date.now();
+            syncVideo();
+        }
+    }
     property url pictureSource: NumaMusicVideo.source
     onPictureSourceChanged: {
         pictureReceived = false;
@@ -72,7 +85,7 @@ Rectangle {
     }
 
     function syncVideo() {
-        if (!video || video.mediaStatus === MediaPlayer.NoMedia || video.mediaStatus === MediaPlayer.LoadingMedia
+        if (powerSaving || !video || video.mediaStatus === MediaPlayer.NoMedia || video.mediaStatus === MediaPlayer.LoadingMedia
                 || video.mediaStatus === MediaPlayer.InvalidMedia)
             return;
         const target = NumaPlayback.audiblePosition * 1000;
@@ -135,6 +148,8 @@ Rectangle {
             root.audioWasPlaying = NumaPlayback.playing;
         }
         function onPositionChanged() {
+            if (root.powerSaving)
+                return;
             const at = NumaPlayback.position;
             const jumped = root.previousAudioPosition >= 0 && Math.abs(at - root.previousAudioPosition) > 2;
             root.previousAudioPosition = at;
@@ -225,7 +240,7 @@ Rectangle {
         id: pictureResume
         interval: 100
         onTriggered: {
-            if (root.video && NumaPlayback.playing)
+            if (root.video && NumaPlayback.playing && !root.powerSaving)
                 root.video.play();
         }
     }
@@ -265,14 +280,14 @@ Rectangle {
     Timer {
         interval: 1000
         repeat: true
-        running: NumaMusicVideo.status === "ready"
+        running: NumaMusicVideo.status === "ready" && !root.powerSaving
         onTriggered: root.checkPicture()
     }
 
     Timer {
         interval: 250
         repeat: true
-        running: NumaMusicVideo.status === "ready"
+        running: NumaMusicVideo.status === "ready" && !root.powerSaving
         onTriggered: root.syncVideo()
     }
 
@@ -308,7 +323,7 @@ Rectangle {
         visible: waiting && !loadingDelay.running
         onWaitingChanged: if (waiting) loadingDelay.restart()
         Timer { id: loadingDelay; interval: 200; running: loadingIndicator.waiting }
-        Rectangle { anchors.fill: parent; radius: 22; color: "transparent"; border.width: 3; border.color: "#25ffffff" }
+        RoundedSurfaceFrame { anchors.fill: parent; radius: 22 }
         Shape {
             anchors.fill: parent
             ShapePath {

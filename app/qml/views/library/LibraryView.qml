@@ -19,6 +19,7 @@
 
 pragma ComponentBehavior: Bound
 
+import "LibraryTracks.js" as LibraryTracks
 import "../../components"
 import "../../components/home"
 import Numa
@@ -40,6 +41,7 @@ Item {
         { key: "artists", title: qsTr("Subscribed artists"), empty: qsTr("Artists you subscribe to on YouTube will appear here.") },
         { key: "albums", title: qsTr("Albums"), empty: qsTr("Albums you save to your YouTube Music library will appear here.") },
         { key: "songs", title: qsTr("Songs"), empty: qsTr("Songs you save to your YouTube Music library will appear here.") },
+        { key: "downloads", title: qsTr("Downloads"), empty: qsTr("Songs you download appear here.") },
         { key: "playlists", title: qsTr("Playlists"), empty: qsTr("Playlists you create or save on YouTube Music will appear here.") },
         { key: "localPlaylists", title: qsTr("Local playlists"), empty: qsTr("Playlists made from files on this computer will appear here.") },
         { key: "localSongs", title: qsTr("Local songs"), empty: qsTr("Use Add local files to bring in music from this computer.") }
@@ -54,13 +56,13 @@ Item {
         if (filter !== "all")
             return [];
         const sections = loadedSections.map(section => visibleSection(section));
-        return query ? sections.filter(section => section.items.length > 0) : sections;
+        return query ? sections.filter(section => section.items.length > 0 || sectionLoading(section)) : sections;
     }
     readonly property var selectedSection: {
         const section = loadedSections.find(section => section.key === filter);
         return section ? visibleSection(section) : ({ items: [] });
     }
-    readonly property var counts: tally(loadedSections)
+    readonly property var counts: LibraryTracks.tally(loadedSections)
 
     signal albumRequested(var album)
     signal artistRequested(var artist)
@@ -69,6 +71,8 @@ Item {
 
     // YouTube's sections come from the home controller; local ones from this computer's library.
     function sectionData(key) {
+        if (key === "downloads")
+            return { items: NumaOffline.downloadedSongs || [] };
         if (key === "localPlaylists")
             return { items: NumaLocal.playlists };
         if (key === "localSongs")
@@ -91,18 +95,16 @@ Item {
     }
 
     function isSongs(key) {
-        return key === "songs" || key === "localSongs" || key === "metrics";
+        return key === "songs" || key === "downloads" || key === "localSongs" || key === "metrics";
     }
 
     function isPlaylists(key) {
         return key === "playlists" || key === "localPlaylists";
     }
 
-    function tally(list) {
-        const result = {};
-        for (const section of list)
-            result[section.key] = section.items.length;
-        return result;
+    function sectionLoading(section) {
+        return NumaHome.libraryLoading && !section.total
+            && ["artists", "albums", "songs", "playlists"].includes(section.key);
     }
 
     function summaryText() {
@@ -121,30 +123,11 @@ Item {
         return text.includes(query);
     }
 
-    function sortValue(item) {
-        if (sortKey === "artist")
-            return (item.artists || []).join(", ") || item.artist;
-        if (sortKey === "duration")
-            return Number(item.durationSeconds) || 0;
-        return item[sortKey] || "";
-    }
-
-    function sortedTracks(items) {
-        const direction = sortDescending ? -1 : 1;
-        const entries = items.map(item => ({ item, key: sortValue(item) }));
-        entries.sort((a, b) => {
-            const left = a.key;
-            const right = b.key;
-            return direction * (typeof left === "number" ? left - right : String(left).localeCompare(String(right)));
-        });
-        return entries.map(entry => entry.item);
-    }
-
     // Filter first, then sort, so the queue plays what the table shows.
     function visibleSection(section) {
         let items = query ? section.items.filter(item => matches(item)) : section.items;
         if (isSongs(section.key) && sortKey)
-            items = sortedTracks(items);
+            items = LibraryTracks.sortedTracks(items, sortKey, sortDescending);
         return { key: section.key, title: section.title, empty: section.empty,
                  error: section.error, items: items, total: section.items.length };
     }
@@ -154,8 +137,6 @@ Item {
             return query && section.total > 0
                 ? qsTr("Nothing in %1 matches \"%2\".").arg(section.title.toLowerCase()).arg(header.query.trim())
                 : section.empty || "";
-        if (NumaHome.libraryLoading)
-            return qsTr("Loading your library…");
         if (section.error)
             return qsTr("Could not load %1: %2").arg(section.title.toLowerCase()).arg(section.error);
         if (query && section.total > 0)
@@ -239,35 +220,13 @@ Item {
             onRefreshRequested: NumaHome.refreshLibrary()
         }
 
-        Row {
+        Caption {
             width: parent.width
-            spacing: 8
-            visible: NumaHome.libraryLoading || Boolean(NumaHome.libraryError)
-
-            BusyIndicator {
-                id: librarySpinner
-                width: 22
-                height: 22
-                running: visible
-                visible: NumaHome.libraryLoading && !librarySkeleton.active
-            }
-            Caption {
-                width: parent.width - (librarySpinner.visible ? 30 : 0)
-                text: NumaHome.libraryLoading ? qsTr("Loading your library…") : NumaHome.libraryError
-                color: NumaHome.libraryError ? "#e6a197" : NumaAppearance.mutedColor
-                wrapMode: Text.Wrap
-            }
+            visible: Boolean(NumaHome.libraryError)
+            text: NumaHome.libraryError
+            color: "#e6a197"
+            wrapMode: Text.Wrap
         }
-
-        LoadingSkeleton {
-            id: librarySkeleton
-            width: Math.min(parent.width, 420)
-            loading: NumaHome.libraryLoading
-                && (root.filter === "all"
-                    ? root.loadedSections.every(section => section.items.length === 0)
-                    : ["artists", "albums", "songs", "playlists"].includes(root.filter) && !root.selectedSection.total)
-        }
-
     }
 
     DetailListView {
@@ -277,7 +236,7 @@ Item {
         anchors.top: headerColumn.bottom
         anchors.topMargin: 24
         anchors.bottom: parent.bottom
-        visible: root.filter === "all" && !librarySkeleton.active
+        visible: root.filter === "all"
         spacing: 24
         cacheBuffer: 400
         model: root.shelfSections
@@ -286,6 +245,7 @@ Item {
             id: sectionColumn
             required property var modelData
             readonly property int shelfLimit: root.isSongs(modelData.key) ? 24 : 20
+            readonly property bool loading: root.sectionLoading(modelData)
             // Shelves peek at the start; See all opens the full category.
             readonly property var shelfSection: ({ key: modelData.key, title: modelData.title,
                                                     items: modelData.items.slice(0, shelfLimit) })
@@ -295,7 +255,8 @@ Item {
             ShelfView {
                 width: parent.width
                 height: visible ? implicitHeight : 0
-                visible: sectionColumn.modelData.items.length > 0
+                visible: sectionColumn.modelData.items.length > 0 || sectionColumn.loading
+                loading: sectionColumn.loading
                 section: sectionColumn.shelfSection
                 presentation: root.isSongs(section.key) ? "songlist" : root.isPlaylists(section.key) ? "playlist" : "album"
                 songsEnabled: true
@@ -312,7 +273,7 @@ Item {
 
             Caption {
                 width: parent.width
-                visible: sectionColumn.modelData.items.length === 0
+                visible: sectionColumn.modelData.items.length === 0 && !sectionColumn.loading
                 text: sectionColumn.modelData.title
                 font.pixelSize: 20
                 font.weight: Font.DemiBold
@@ -320,7 +281,7 @@ Item {
             }
             Caption {
                 width: parent.width
-                visible: sectionColumn.modelData.items.length === 0 || Boolean(sectionColumn.modelData.error)
+                visible: !sectionColumn.loading && (sectionColumn.modelData.items.length === 0 || Boolean(sectionColumn.modelData.error))
                 text: root.sectionStatus(sectionColumn.modelData)
                 color: sectionColumn.modelData.error ? "#e6a197" : NumaAppearance.mutedColor
                 wrapMode: Text.Wrap
@@ -360,7 +321,8 @@ Item {
         anchors.top: headerColumn.bottom
         anchors.topMargin: 24
         anchors.bottom: parent.bottom
-        visible: root.isSongs(root.filter) && root.filter !== "metrics" && !librarySkeleton.active
+        visible: root.isSongs(root.filter) && root.filter !== "metrics"
+        loading: root.sectionLoading(root.selectedSection)
         tracks: root.isSongs(root.filter) ? root.selectedSection.items : []
         sortKey: root.sortKey
         sortDescending: root.sortDescending
@@ -384,11 +346,12 @@ Item {
         anchors.top: headerColumn.bottom
         anchors.topMargin: 24
         anchors.bottom: parent.bottom
-        visible: root.filter !== "all" && !root.isSongs(root.filter) && !librarySkeleton.active
+        visible: root.filter !== "all" && !root.isSongs(root.filter)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         readonly property string presentation: root.isPlaylists(root.filter) ? "playlist" : "album"
         readonly property int cardWidth: presentation === "playlist" ? 178 : 158
+        readonly property bool loadingCards: root.sectionLoading(root.selectedSection)
         cellWidth: (width - 18) / Math.max(1, Math.floor((width - 18) / (cardWidth + 14)))
         cellHeight: (presentation === "playlist" ? 242 : 210) + 14
         model: root.filter !== "all" && !root.isSongs(root.filter) ? root.selectedSection.items : []
@@ -404,6 +367,7 @@ Item {
             media: modelData
             width: Math.min(grid.cardWidth, grid.cellWidth - 14)
             presentation: grid.presentation
+            showLoadingSkeleton: true
             navigable: media.type === "album" || media.type === "artist" || media.type === "playlist"
             onActivated: media => root.activate(media, root.selectedSection)
             onAlbumRequested: album => root.albumRequested(album)
@@ -411,10 +375,24 @@ Item {
             onPlaylistRequested: playlist => root.playlistRequested(playlist)
         }
 
+        LoadingSkeleton {
+            width: parent.width
+            loading: grid.loadingCards
+            immediate: true
+            cardPresentation: root.filter === "artists" ? "artist" : grid.presentation
+            cardWidth: Math.min(grid.cardWidth, grid.cellWidth - 14)
+            cardHeight: grid.cellHeight
+            cardColumnStep: grid.cellWidth
+            cardColumns: Math.max(1, Math.floor(width / Math.max(1, cardColumnStep)))
+            cardRows: Math.ceil(grid.height / grid.cellHeight)
+            cardCount: grid.count || cardColumns * cardRows
+            cardsByRow: true
+        }
+
         Caption {
             anchors.centerIn: parent
             width: Math.min(parent.width - 48, 440)
-            visible: grid.count === 0
+            visible: grid.count === 0 && !grid.loadingCards
             text: root.sectionStatus(root.selectedSection)
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap

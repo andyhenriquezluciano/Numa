@@ -34,15 +34,14 @@ Item {
         spacing: 0
 
         // App Logo Icon Container (Dark squircle)
-        Rectangle {
+        RoundedSurfaceFrame {
             id: logoCard
             anchors.horizontalCenter: parent.horizontalCenter
             width: 86
             height: 86
             radius: 22
-            color: "#181b20"
-            border.color: "#252932"
-            border.width: 1
+            fillColor: "#181b20"
+            outlineWidth: NumaAppearance.borderWidth
 
             Image {
                 anchors.centerIn: parent

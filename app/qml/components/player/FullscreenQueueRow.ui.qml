@@ -93,7 +93,7 @@ ItemDelegate {
         fillColor: NumaAppearance.theme === "rose_pine_dawn" ? (row.current || row.down ? NumaAppearance.highlightColor : row.hovered || row.dragPreview ? "#ede8e4" : "transparent")
             : row.current ? Qt.rgba(row.accentColor.r, row.accentColor.g, row.accentColor.b, 0.18)
             : row.down ? "#24ffffff" : row.hovered || row.dragPreview ? "#16ffffff" : "transparent"
-        border.color: row.activeFocus ? row.accentColor : row.hovered ? "#32ffffff" : "transparent"
+        border.color: row.activeFocus ? row.accentColor : outlineColor
         Behavior on fillColor {
             enabled: NumaAppearance.theme !== "rose_pine_dawn"
             ColorAnimation { duration: 140 }
@@ -136,6 +136,8 @@ ItemDelegate {
         RoundedArtwork {
             Layout.preferredWidth: 46
             Layout.preferredHeight: 46
+            loadViewport: row.dragPane && !row.dragPreview ? row.dragPane.list : null
+            showLoadingSkeleton: true
             radius: 8
             source: row.track.thumbnail || ""
             scale: row.hovered ? 1.06 : 1

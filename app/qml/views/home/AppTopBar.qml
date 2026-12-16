@@ -68,7 +68,7 @@ Item {
     // The player and search share the header's content coordinates.
     readonly property real canopyPlayerWidth: Math.max(0, (searchBox.visible ? searchBox.x : buttonsLeft) - 12)
 
-    Rectangle {
+    RoundedSurfaceFrame {
         id: searchBox
 
         visible: root.searchMode !== "hidden"
@@ -83,16 +83,16 @@ Item {
         height: root.canopy ? 38 : 42
         radius: 14
         clip: true
-        color: NumaAppearance.rosePine ? (search.activeFocus ? NumaAppearance.highlightColor : NumaAppearance.overlayColor) : search.activeFocus ? "#1effffff" : "#15ffffff"
-        border.color: NumaAppearance.accentColor
-        border.width: NumaAppearance.rosePine ? 2 : 0
+        fillColor: NumaAppearance.rosePine ? (search.activeFocus ? NumaAppearance.highlightColor : NumaAppearance.overlayColor) : search.activeFocus ? "#1effffff" : "#15ffffff"
+        outlineWidth: NumaAppearance.borderWidth
+        border.color: search.activeFocus ? NumaAppearance.accentColor : outlineColor
 
         Behavior on width {
             enabled: root.canopy
             NumberAnimation { duration: Motion.slow; easing.type: Motion.enter }
         }
 
-        Behavior on color {
+        Behavior on fillColor {
             ColorAnimation { duration: Motion.normal }
         }
 
@@ -151,7 +151,7 @@ Item {
             Accessible.name: qsTr("Clear search")
             onClicked: root.clearSearch()
             background: Rectangle {
-                radius: 15
+                radius: 8
                 color: parent.hovered || parent.activeFocus ? "#20ffffff" : "#00ffffff"
                 Behavior on color { ColorAnimation { duration: Motion.fast } }
             }

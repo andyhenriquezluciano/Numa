@@ -26,14 +26,42 @@ Item {
     id: root
     function visiblePlaylists(items) {
         const cloud = typeof NumaSync !== "undefined" && NumaSync.revision >= 0 ? NumaSync.section("playlists") : [];
-        // Local playlist records on this device are authoritative; synced metadata
-        // must not resurrect a deleted playlist or substitute an incomplete copy.
-        const deviceLocal = (typeof NumaLocal !== "undefined" ? NumaLocal.playlists || [] : [])
-            .concat(items.filter(p => p.source === "local"));
-        const available = item => !(item.source === "local" || root.playlistIdentity(item).startsWith("local-playlist:"))
-            || deviceLocal.some(p => root.samePlaylist(p, item));
-        const merged = items.filter(available).concat(cloud.filter(c => available(c) && !items.some(p => root.samePlaylist(p, c))));
-        const unique = merged.filter((p, index) => merged.findIndex(other => root.samePlaylist(p, other)) === index);
+        // Match titles only when at least one side lacks an ID (see samePlaylist).
+        function index() {
+            const ids = new Set(), titles = new Set(), titlesWithoutId = new Set();
+            return {
+                add(id, title) {
+                    if (id) ids.add(id);
+                    if (title) titles.add(title);
+                    if (!id && title) titlesWithoutId.add(title);
+                },
+                has(id, title) {
+                    return id ? ids.has(id) || titlesWithoutId.has(title) : titles.has(title);
+                }
+            };
+        }
+        const device = index(), original = index(), seen = index();
+        const titleOf = item => item.title ? String(item.title) : "";
+        // Only this device can confirm a local playlist still exists.
+        for (const item of (typeof NumaLocal !== "undefined" ? NumaLocal.playlists || [] : []))
+            device.add(root.playlistIdentity(item), titleOf(item));
+        for (const item of items) {
+            const id = root.playlistIdentity(item), title = titleOf(item);
+            original.add(id, title);
+            if (item.source === "local") device.add(id, title);
+        }
+        const unique = [];
+        function append(item, fromCloud) {
+            const id = root.playlistIdentity(item), title = titleOf(item);
+            if (!id && !title) return;
+            if (fromCloud && original.has(id, title)) return;
+            if ((item.source === "local" || id.startsWith("local-playlist:")) && !device.has(id, title)) return;
+            if (!seen.has(id, title)) unique.push(item);
+            // A duplicate without an ID can still match a subsequent row by title.
+            seen.add(id, title);
+        }
+        for (const item of items) append(item, false);
+        for (const item of cloud) append(item, true);
         return typeof NumaSync !== "undefined" ? NumaSync.visiblePlaylists(unique) : unique;
     }
 
@@ -88,9 +116,7 @@ Item {
         RoundedSurfaceFrame {
             anchors.fill: parent
             radius: capsule.radius
-            softGlow: false
             showBorder: true
-            border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#30ffffff"
             fillColor: "transparent"
         }
     }
@@ -255,7 +281,6 @@ Item {
                     radius: 8
                     softGlow: true
                     showBorder: true
-                    border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : newPlaylistButton.hovered ? "#45ffffff" : "#30ffffff"
                     fillColor: "transparent"
                 }
             }
@@ -359,7 +384,6 @@ Item {
                         showBorder: true
                         visible: !shortcut.selected && shortcut.hovered
                         fillColor: NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#14ffffff"
-                        border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#30ffffff"
                     }
                 }
 

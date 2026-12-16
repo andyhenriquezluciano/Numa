@@ -1223,6 +1223,7 @@ dependencies = [
  "numa-transition-core",
  "numa-transition-planner",
  "ort",
+ "ort-sys",
  "serde",
  "serde_json",
 ]

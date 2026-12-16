@@ -27,6 +27,7 @@
 #include <QTimer>
 #include <QVariantList>
 #include <memory>
+#include <optional>
 
 class DocsLibrary;
 
@@ -45,9 +46,10 @@ class DocsAssistant final : public QObject {
 
 public:
     // docs and embedder must outlive the assistant.
-    DocsAssistant(const DocsLibrary *docs, DocsEmbedder *embedder, BertTokenizer tokenizer, QObject *parent = nullptr);
+    DocsAssistant(const DocsLibrary *docs, DocsEmbedder *embedder,
+                  std::optional<BertTokenizer> tokenizer = std::nullopt, QObject *parent = nullptr);
 
-    [[nodiscard]] bool available() const { return m_available; }
+    [[nodiscard]] bool available() const;
     [[nodiscard]] bool busy() const { return m_busy; }
     [[nodiscard]] QString question() const { return m_question; }
     [[nodiscard]] QVariantList answers() const { return m_answers; }
@@ -77,13 +79,13 @@ private:
 
     const DocsLibrary *m_docs;
     DocsEmbedder *m_embedder;
-    BertTokenizer m_tokenizer;
+    mutable std::optional<BertTokenizer> m_tokenizer;
     DocsIndex m_index;
     QTimer m_debounce;
     QString m_pending;
     QString m_question;
     QVariantList m_answers;
-    bool m_available = false;
+    bool m_backendAvailable = false;
     bool m_busy = false;
     bool m_building = false;
     bool m_disabled = false;

@@ -29,14 +29,23 @@ fn shared_native_and_live_plans_render_both_songs_and_handoff_at_native_rate() {
     let cases: Vec<Value> = serde_json::from_slice(&reference.stdout).unwrap();
     let outgoing = tone(440.0);
     let incoming = tone(1760.0);
-    for name in ["safe@0", "tempo-shift@0", "distant-tempo@0", "bass-swap@0"] {
+    // The reference rejects this pair on both paths, so there is no overlap to render.
+    let distant = cases.iter().find(|c| c["name"] == "distant-tempo@0" && c["method"] == "native").unwrap();
+    let live = cases.iter().find(|c| c["name"] == "distant-tempo@0" && c["method"] == "live").unwrap();
+    assert_eq!(distant["expected"]["ok"], false);
+    assert_eq!(live["expected"]["markerVisible"], false);
+    assert_eq!(live["expected"]["reason"], "tempo-distance");
+    let mut engine = planner::engine().unwrap();
+    let refusal = planner::plan(&mut engine, &outgoing, &incoming, &distant["input"], 0.0);
+    assert_eq!(refusal.err().unwrap(), format!("{} (tempo-distance)", planner::NATURAL_BOUNDARY));
+
+    for name in ["safe@0", "tempo-shift@0", "octave@0", "bass-swap@0"] {
         let case = cases.iter().find(|c| c["name"] == name && c["method"] == "native").unwrap();
         let mut engine = planner::engine().unwrap();
         let plan = planner::plan(&mut engine, &outgoing, &incoming, &case["input"], 0.0).unwrap().plan;
-        if case["expected"]["ok"] == true {
-            assert!((plan.outgoing_start - case["expected"]["transitionStart"].as_f64().unwrap()).abs() < 1e-6);
-            assert!((plan.incoming_start - case["expected"]["incomingCueTime"].as_f64().unwrap()).abs() < 1e-6);
-        }
+        assert_eq!(case["expected"]["ok"], true, "{name}");
+        assert!((plan.outgoing_start - case["expected"]["transitionStart"].as_f64().unwrap()).abs() < 1e-6);
+        assert!((plan.incoming_start - case["expected"]["incomingCueTime"].as_f64().unwrap()).abs() < 1e-6);
         let rendered = engine.render(&outgoing, &incoming, &plan).unwrap();
         assert!((rendered.incoming_resume - plan.incoming_start - plan.duration).abs() < 1e-5);
         let audio = rendered.audio.channel(0);

@@ -86,6 +86,7 @@ Item {
     }
 
     property string presentation: "album"
+    property bool showLoadingSkeleton: false
     readonly property bool landscape: presentation === "landscape" || presentation === "editorial"
     readonly property bool compact: presentation === "compact"
     readonly property bool video: presentation === "video"
@@ -137,23 +138,19 @@ Item {
         cursorShape: root.playable || root.playbackBlocked || root.navigable ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
 
-    Rectangle {
+    TrackRowSurface {
         anchors.fill: parent
-        anchors.leftMargin: root.songlist ? art.x + art.width + 6 : 0
+        anchors.leftMargin: root.songlist && !root.nowPlaying ? art.x + art.width + 6 : 0
         anchors.topMargin: root.songlist ? 3 : 0
         anchors.bottomMargin: root.songlist ? 3 : 0
         radius: root.playlistCard ? root.playlistRadius : 10
-        color: root.songlist
-            ? (NumaAppearance.rosePine ? (hover.containsMouse ? (NumaAppearance.theme === "rose_pine_dawn" ? "#ede8e4" : NumaAppearance.highlightColor) : NumaAppearance.overlayColor) : hover.containsMouse ? "#16ffffff" : "#0cffffff")
-            : hover.containsMouse && !root.plain ? (NumaAppearance.theme === "rose_pine_dawn" ? "#ede8e4" : NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#16ffffff") : "transparent"
-        border.color: root.activeFocus ? NumaAppearance.accentColor : "transparent"
-
-        Behavior on color {
-            enabled: !root.songlist && NumaAppearance.theme !== "rose_pine_dawn"
-            ColorAnimation {
-                duration: 140
-            }
-        }
+        current: root.nowPlaying
+        hovered: (root.songlist || !root.plain || current) && hover.containsMouse
+        focused: root.activeFocus
+        showBorder: current || focused
+        idleFill: root.songlist ? (NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#0cffffff") : "transparent"
+        hoverFill: NumaAppearance.theme === "rose_pine_dawn" ? "#ede8e4"
+            : NumaAppearance.rosePine ? (root.songlist ? NumaAppearance.highlightColor : NumaAppearance.overlayColor) : "#16ffffff"
     }
 
     Item {
@@ -164,29 +161,38 @@ Item {
         width: root.songlist ? 44 : root.compact ? 64 : root.width
         height: root.songlist ? 44 : root.compact ? 64 : root.landscape ? root.height - 4 : root.video ? Math.round(root.width * 9 / 16) : root.presentation === "playlist" ? 190 : root.width
 
-        RoundedArtwork {
-            loadViewport: root.artworkViewport
+        Loader {
             anchors.fill: parent
-            source: root.playlistBadge ? "" : root.artworkSource()
-            fallbackSources: {
-                const id = String(root.media.videoId || root.media.id || "");
-                const sources = [root.media.artworkUrl || "", root.media.coverUrl || ""];
-                if ((root.songlist || root.media.type === "song" || root.media.type === "track") && /^[A-Za-z0-9_-]{11}$/.test(id))
-                    sources.push("https://i.ytimg.com/vi/" + id + "/mqdefault.jpg");
-                return sources;
-            }
-            visible: !root.playlistBadge
-            radius: root.artworkRadius
+            sourceComponent: root.playlistBadge ? playlistArtwork : standardArtwork
         }
 
-        PlaylistArtwork {
-            artworkViewport: root.artworkViewport
-            anchors.fill: parent
-            radius: root.artworkRadius
-            visible: root.playlistBadge
-            media: root.media
-            artwork: root.artworkSource()
-            customArtwork: root.customPlaylistArtwork
+        Component {
+            id: standardArtwork
+            RoundedArtwork {
+                loadViewport: root.artworkViewport
+                showLoadingSkeleton: root.showLoadingSkeleton
+                source: root.artworkSource()
+                fallbackSources: {
+                    const id = String(root.media.videoId || root.media.id || "");
+                    const sources = [root.media.artworkUrl || "", root.media.coverUrl || ""];
+                    if ((root.songlist || root.media.type === "song" || root.media.type === "track") && /^[A-Za-z0-9_-]{11}$/.test(id))
+                        sources.push("https://i.ytimg.com/vi/" + id + "/mqdefault.jpg");
+                    return sources;
+                }
+                radius: root.artworkRadius
+            }
+        }
+
+        Component {
+            id: playlistArtwork
+            PlaylistArtwork {
+                artworkViewport: root.artworkViewport
+                showLoadingSkeleton: root.showLoadingSkeleton
+                radius: root.artworkRadius
+                media: root.media
+                artwork: root.artworkSource()
+                customArtwork: root.customPlaylistArtwork
+            }
         }
 
         Timer {
@@ -273,7 +279,7 @@ Item {
             Text {
                 width: parent.width - (explicitBadge.visible ? 20 : 0)
                 text: root.media.title ? qsTr(root.media.title) : qsTr("Untitled")
-                color: root.landscape ? "#f2f0eb" : root.nowPlaying ? NumaAppearance.accentColor : NumaAppearance.textColor
+                color: root.landscape ? "#f2f0eb" : NumaAppearance.textColor
                 font.family: "Inter"
                 font.pixelSize: 13
                 font.weight: root.plain ? Font.Medium : Font.DemiBold

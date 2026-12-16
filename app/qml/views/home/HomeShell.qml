@@ -48,6 +48,10 @@ Item {
     })
     readonly property bool canopy: NumaAppearance.layoutStyle === "canopy"
     readonly property bool immersiveReady: NumaAppearance.immersiveBackground && scene.immersive.ready
+    readonly property alias playbackGlassBackdrop: scene
+    readonly property Item searchBackdrop: scene.searchBackdrop
+    readonly property alias playbackGlassAccent: player.accentColor
+    readonly property alias playbackGlassInk: player.inkColor
 
     function playPlaylist(index, shuffle) {
         // Unloaded pages arrive in playlist order, so a sorted queue stops at what is loaded.
@@ -243,8 +247,15 @@ Item {
     }
 
     function setFullscreen(open) {
+        if (root.fullscreenOpen === open)
+            return;
         root.measureFullscreenOrigin();
         root.fullscreenOpen = open;
+    }
+
+    function releaseFullscreen() {
+        if (!root.fullscreenOpen && (!fullscreenLoader.item || fullscreenLoader.item.reveal === 0))
+            root.fullscreenRetained = false;
     }
 
     function openFromFullscreen(page, item) {
@@ -267,12 +278,10 @@ Item {
     onCurrentPageChanged: pageEntrance.play(pageItem(currentPage))
     onCurrentItemChanged: pageEntrance.play(pageItem(currentPage))
     onFullscreenOpenChanged: {
-        if (fullscreenOpen) {
+        if (fullscreenOpen)
             fullscreenRetained = true;
-            fullscreenReleaseTimer.stop();
-        } else {
-            fullscreenReleaseTimer.restart();
-        }
+        else
+            Qt.callLater(releaseFullscreen);
     }
     onQueueOpenChanged: {
         if (queueOpen) {
@@ -335,20 +344,12 @@ Item {
         repeat: false
         onTriggered: root.queuePanelRetained = false
     }
-    Timer {
-        id: fullscreenReleaseTimer
-        // Outlives the 620ms flight home.
-        interval: 700
-        repeat: false
-        onTriggered: root.fullscreenRetained = false
-    }
-
     // Queue lyrics and fullscreen lyrics share one fetcher.
     Binding {
         target: NumaLyrics
         property: "active"
         value: !NumaMusicVideo.open && (((root.queueOpen || root.compactMode) && queueHost.item !== null && queueHost.item.lyricsMode)
-               || (root.fullscreenOpen && fullscreenLoader.item !== null && fullscreenLoader.item.pane === "lyrics")
+               || (root.fullscreenRetained && fullscreenLoader.item !== null && fullscreenLoader.item.pane === "lyrics")
                )
     }
 
@@ -456,7 +457,7 @@ Item {
         topInset: root.canopy ? scene.topBar.y + scene.topBar.height + 8 : 24
         z: root.noticeMessage ? 300 : 8
         visible: !root.compactMode
-        text: root.noticeMessage || NumaPlayback.errorMessage || (NumaPlayback.loading ? qsTr("Loading audio…") : "")
+        text: root.noticeMessage || NumaPlayback.errorMessage || ""
         pillColor: "#c0242725"
         textColor: "#f2f0eb"
     }
@@ -487,6 +488,9 @@ Item {
                 mixAccentColor: player.mixAccentColor
                 inkColor: player.inkColor
                 originRect: root.fullscreenOrigin
+                originRadius: player.artworkItem.artRadius
+                flyToArtwork: !root.compactMode
+                onRevealChanged: if (reveal === 0) Qt.callLater(root.releaseFullscreen)
                 onCloseRequested: root.setFullscreen(false)
                 onAlbumRequested: function(album) { root.openFromFullscreen("album", album); }
                 onArtistRequested: function(artist) { root.openFromFullscreen("artist", artist); }

@@ -96,24 +96,13 @@ Popup {
         }
     }
 
-    background: Loader {
-        active: root.visible
-        sourceComponent: Item {
-            Glass {
-                anchors.fill: parent
-                backdrop: root.backdrop
-                radius: 14
-                visible: !NumaAppearance.performanceMode
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                radius: 14
-                color: NumaAppearance.rosePine ? NumaAppearance.surfaceColor : "#180e1210"
-                border.color: NumaAppearance.performanceMode ? "#35ffffff" : "#28ffffff"
-                border.width: 1
-            }
-        }
+    background: PopupBloomSurface {
+        id: searchSurface
+        radius: 14
+        backdrop: root.backdrop
+        refractionEnabled: false
+        neutralTintColor: searchSurface.Window.window?.searchTintColor ?? NumaAppearance.baseColor
+        tintOpacity: backdrop ? 0.68 : 0.96
     }
 
     function openSpotlight(initialQuery) {

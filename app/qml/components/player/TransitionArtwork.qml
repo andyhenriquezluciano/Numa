@@ -25,7 +25,11 @@ Item {
     id: root
     property url source: ""
     property url incomingSource: ""
+    property var track: null
+    property var incomingTrack: null
+    signal artworkUnavailable()
     property real radius: 10
+    property bool showLoadingSkeleton: false
     property bool transitioning: false
     property real progress: 0
     property bool motionEnabled: true
@@ -38,23 +42,33 @@ Item {
     readonly property real p: Math.max(0, Math.min(1, progress))
     readonly property real handoff: Math.max(0, Math.min(1, (p - 0.28) / 0.5))
     readonly property real eased: handoff * handoff * (3 - 2 * handoff)
+    readonly property bool canRevealIncoming: transitioning && incomingArt.hasImage
+
+    function covers(item) {
+        return item ? [item.thumbnail, item.artworkUrl, item.coverUrl, item.heroThumbnail, item.recoveredThumbnail]
+                    .filter(value => !!value) : [];
+    }
 
     RoundedArtwork {
         id: outgoingArt
         anchors.fill: parent
-        source: root.source
+        source: root.source.toString() || root.covers(root.track)[0] || ""
+        fallbackSources: root.covers(root.track)
+        showLoadingSkeleton: root.showLoadingSkeleton
+        onLoadFailed: root.artworkUnavailable()
         radius: root.radius
         opacity: root.motionCoverVisible && !root.transitioning ? 0
-                 : root.transitioning && !root.dissolve ? 1 - root.eased : 1
-        scale: root.transitioning && root.motionEnabled && !root.dissolve ? 1 - 0.16 * root.eased : 1
-        transform: Translate { x: root.transitioning && root.motionEnabled && !root.dissolve ? -root.width * 0.12 * root.eased : 0 }
+                 : root.canRevealIncoming && !root.dissolve ? 1 - root.eased : 1
+        scale: root.canRevealIncoming && root.motionEnabled && !root.dissolve ? 1 - 0.16 * root.eased : 1
+        transform: Translate { x: root.canRevealIncoming && root.motionEnabled && !root.dissolve ? -root.width * 0.12 * root.eased : 0 }
     }
     RoundedArtwork {
         id: incomingArt
         anchors.fill: parent
-        source: root.incomingSource
+        source: root.incomingSource.toString() || root.covers(root.incomingTrack)[0] || ""
+        fallbackSources: root.covers(root.incomingTrack)
         radius: root.radius
-        visible: root.transitioning && (root.dissolve || Boolean(source.toString()))
+        visible: root.canRevealIncoming
         opacity: root.dissolve ? 1 : root.eased
         scale: root.motionEnabled && !root.dissolve ? 0.86 + 0.14 * root.eased : 1
         transform: Translate { x: root.motionEnabled && !root.dissolve ? root.width * 0.22 * (1 - root.eased) : 0 }
@@ -62,7 +76,7 @@ Item {
     // Both covers render offscreen and the shader bleeds the new one through in blobs.
     Loader {
         anchors.fill: parent
-        active: root.dissolve && root.transitioning
+        active: root.dissolve && root.canRevealIncoming
         sourceComponent: ShaderEffect {
             property var outgoing: ShaderEffectSource { sourceItem: outgoingArt; hideSource: true }
             property var incoming: ShaderEffectSource { sourceItem: incomingArt; hideSource: true }

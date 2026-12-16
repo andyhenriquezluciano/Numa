@@ -40,7 +40,6 @@ Row {
             softGlow: entry.highlighted
             showBorder: entry.highlighted
             fillColor: entry.highlighted || entry.hovered ? (NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#16ffffff") : "transparent"
-            border.color: entry.highlighted ? "#32ffffff" : "transparent"
         }
         contentItem: Item {
             implicitHeight: 24

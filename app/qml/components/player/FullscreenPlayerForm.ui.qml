@@ -37,6 +37,8 @@ Item {
     property color inkColor: "#0b0d0a"
     // Player pill artwork in this item's coordinates; the flight starts and ends here.
     property rect originRect: Qt.rect(width / 2 - 22, height - 60, 44, 44)
+    property real originRadius: 8
+    property bool flyToArtwork: true
     // "lyrics", "queue" or "" for the centred solo layout.
     property string pane: "lyrics"
     // Pane on screen; trails pane while the two swap.
@@ -57,15 +59,6 @@ Item {
     property bool playing: true
     property bool crossfadeActive: false
     property real crossfadeProgress: 0
-    property string queueOriginTitle: ""
-    function localizedQueueOriginTitle(value) {
-        const title = String(value || "");
-        if (title.toLowerCase() === "liked music" || title.toLowerCase() === "your likes")
-            return qsTr("Liked Music");
-        if (title.toLowerCase() === "episodes for later")
-            return qsTr("Episodes for Later");
-        return title;
-    }
     property bool animatedArtworkEnabled: false
     property url animatedArtworkUrl: ""
     property bool canvasLoop: false
@@ -92,6 +85,7 @@ Item {
     property alias dragHandler: dragHandler
     property alias closeButton: closeButton
     property alias artArea: artArea
+    property alias artwork: art
     property alias controls: controls
     property alias queuePane: queuePane
     property alias bumpAnimation: trackBump
@@ -101,11 +95,28 @@ Item {
     default property alias extras: extrasHost.data
 
     // 0 closed, 1 open. Everything else is choreographed off this one number.
-    property real reveal: open ? 1 : 0
-    Behavior on reveal {
-        NumberAnimation { duration: 620; easing.type: Easing.OutQuint }
+    property real reveal: 0
+    states: State {
+        name: "open"
+        when: root.open
+        PropertyChanges { target: root; reveal: 1 }
     }
+    transitions: [
+        Transition {
+            from: ""
+            to: "open"
+            NumberAnimation { property: "reveal"; duration: 620; easing.type: Easing.OutQuint }
+        },
+        Transition {
+            from: "open"
+            to: ""
+            NumberAnimation { property: "reveal"; duration: 460; easing.type: Easing.InOutCubic }
+        }
+    ]
     readonly property bool covering: reveal >= 0.999
+    property bool canvasStageReached: false
+    onCoveringChanged: if (covering) canvasStageReached = true
+    onRevealChanged: if (reveal === 0) canvasStageReached = false
     readonly property real stage25: 1 - Math.pow(1 - Math.max(0, Math.min(1, (reveal - 0.25) / 0.75)), 3)
     readonly property real stage30: 1 - Math.pow(1 - Math.max(0, Math.min(1, (reveal - 0.3) / 0.7)), 3)
     readonly property real stage35: 1 - Math.pow(1 - Math.max(0, Math.min(1, (reveal - 0.35) / 0.65)), 3)
@@ -119,8 +130,14 @@ Item {
     }
 
     // Column width is independent of control height to keep measurement acyclic.
+    property bool smoothViewportRestore: false
+    property real layoutHeight: height
+    Behavior on layoutHeight {
+        enabled: root.smoothViewportRestore
+        NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
+    }
     readonly property var columns: FullscreenLayout.columns(width, split, 0)
-    readonly property var layout: FullscreenLayout.measure(width, height, controls.implicitHeight,
+    readonly property var layout: FullscreenLayout.measure(width, layoutHeight, controls.implicitHeight,
         split, pane, canvasShape, canvasAspect, 0, 0)
     readonly property real columnWidth: columns.width
     readonly property real columnX: columns.x
@@ -231,23 +248,6 @@ Item {
         transform: Translate { x: -16 * (1 - root.stage25) }
     }
 
-    // Where the music came from, when the queue remembers.
-    Text {
-        x: root.columnX + (root.columnWidth - width) / 2
-        y: Math.max(40, root.columnY - 30)
-        width: Math.min(implicitWidth, root.columnWidth)
-        elide: Text.ElideRight
-        horizontalAlignment: Text.AlignHCenter
-        visible: root.queueOriginTitle.length > 0
-        text: qsTr("PLAYING FROM %1").arg(root.localizedQueueOriginTitle(root.queueOriginTitle).toUpperCase())
-        color: root.mutedText
-        font.family: "Inter"
-        font.pixelSize: 10
-        font.weight: Font.DemiBold
-        font.letterSpacing: 1.6
-        opacity: root.stage35 * root.chrome
-    }
-
     FullscreenUpNext {
         id: upNext
         x: 22 + (closeButton.width + 12) * root.chrome
@@ -328,7 +328,8 @@ Item {
         Behavior on opacity { enabled: !root.reactive; NumberAnimation { duration: 500 } }
 
         SequentialAnimation on breath {
-            running: !NumaAppearance.performanceMode && root.visible && root.playing && !root.reactive
+            running: !NumaAppearance.performanceMode && !NumaWindowState.fullscreenSavings
+                     && root.visible && root.playing && !root.reactive
             loops: Animation.Infinite
             NumberAnimation { to: 1; duration: 2600; easing.type: Easing.InOutSine }
             NumberAnimation { to: 0; duration: 2600; easing.type: Easing.InOutSine }
@@ -344,14 +345,15 @@ Item {
         property real idleScale: root.playing || !root.currentTrack.id ? 1 : 0.9
         Behavior on idleScale { NumberAnimation { duration: 640; easing.type: Easing.OutBack; easing.overshoot: 1.6 } }
 
-        x: root.originRect.x + (targetX - root.originRect.x) * root.reveal
-        y: root.originRect.y + (targetY - root.originRect.y) * root.reveal
-        width: root.originRect.width + (root.artWidth - root.originRect.width) * root.reveal
-        height: root.originRect.height + (root.artHeight - root.originRect.height) * root.reveal
+        readonly property real flight: root.flyToArtwork ? root.reveal : 1
+        x: root.originRect.x + (targetX - root.originRect.x) * flight
+        y: root.originRect.y + (targetY - root.originRect.y) * flight
+        width: root.originRect.width + (root.artWidth - root.originRect.width) * flight
+        height: root.originRect.height + (root.artHeight - root.originRect.height) * flight
         z: 2
-        opacity: Math.min(1, root.reveal * 5) * (1 - 0.18 * root.lyricsFocus)
-        scale: (1 + (idleScale * root.bump - 1) * root.reveal) * (1 + 0.012 * root.pulse)
-               * (1 - 0.035 * root.lyricsFocus)
+        opacity: Math.min(1, root.reveal * (root.flyToArtwork ? 5 : 1)) * (1 - 0.18 * root.lyricsFocus)
+        scale: 1 + ((idleScale * root.bump) * (1 + 0.012 * root.pulse)
+                    * (1 - 0.035 * root.lyricsFocus) - 1) * flight
 
         // Soft drop shadow. Covers float, they don't sit.
         Rectangle {
@@ -373,9 +375,9 @@ Item {
         TransitionArtwork {
             id: art
             anchors.fill: parent
-            radius: root.originRect.width / 2 + (28 - root.originRect.width / 2) * Math.min(1, root.reveal * 1.4)
-            source: root.currentTrack.thumbnail || ""
-            incomingSource: root.transitionTrack.thumbnail || ""
+            radius: root.originRadius + (28 - root.originRadius) * Math.min(1, artHolder.flight * 1.4)
+            track: root.currentTrack
+            incomingTrack: root.crossfadeActive ? root.transitionTrack : null
             transitioning: root.crossfadeActive
             progress: root.crossfadeProgress
             dissolve: true
@@ -385,8 +387,10 @@ Item {
             Loader {
                 id: canvasLoader
                 anchors.fill: parent
-                active: root.visible && root.animatedArtworkEnabled && !!root.animatedArtworkUrl && root.covering
-                opacity: root.crossfadeActive ? 1 - Math.min(1, root.crossfadeProgress / 0.15) : 1
+                active: root.visible && root.animatedArtworkEnabled && !!root.animatedArtworkUrl
+                    && (root.covering || root.canvasStageReached)
+                opacity: (root.crossfadeActive ? 1 - Math.min(1, root.crossfadeProgress / 0.15) : 1)
+                    * (!root.open && root.flyToArtwork ? Math.min(1, root.reveal * 2.5) : 1)
 
                 sourceComponent: Component {
                     AnimatedArtwork {

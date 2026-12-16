@@ -17,15 +17,22 @@
  * along with Numa. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "local/local_library.h"
 #include "offline/connectivity_monitor.h"
 #include "offline/download_manager.h"
+#include "offline/file_fetch.h"
 #include "offline/offline_library.h"
 #include "offline/offline_store.h"
+#include "playback/stream_download.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QRandomGenerator>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -33,8 +40,71 @@
 #include <QTimer>
 #include <QUrl>
 #include <QtTest>
+#include <cstring>
 
 namespace {
+
+class DownloadReply : public QNetworkReply {
+public:
+  explicit DownloadReply(const QNetworkRequest &request, QObject *parent) : QNetworkReply(parent) {
+    setRequest(request);
+    setUrl(request.url());
+    open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+  }
+
+  void abort() override {
+    if (!isFinished())
+      finish(0, {}, OperationCanceledError);
+  }
+
+  void deliver(const QByteArray &bytes, bool notify = true) {
+    buffer.append(bytes);
+    if (notify)
+      emit readyRead();
+  }
+
+  void finish(int status, const QByteArray &range = {}, NetworkError error = NoError) {
+    setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+    if (!range.isEmpty())
+      setRawHeader("Content-Range", range);
+    if (error != NoError)
+      setError(error, QStringLiteral("Simulated interruption"));
+    setFinished(true);
+    emit finished();
+  }
+
+  qint64 bytesAvailable() const override { return buffer.size() + QIODevice::bytesAvailable(); }
+
+protected:
+  qint64 readData(char *data, qint64 maxSize) override {
+    const qint64 size = qMin(maxSize, qint64(buffer.size()));
+    if (!size)
+      return isFinished() ? -1 : 0;
+    std::memcpy(data, buffer.constData(), size_t(size));
+    buffer.remove(0, size);
+    return size;
+  }
+
+private:
+  QByteArray buffer;
+};
+
+class DownloadNetwork : public QNetworkAccessManager {
+public:
+  DownloadReply *lastReply = nullptr;
+  QList<QByteArray> ranges;
+
+protected:
+  QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override {
+    ranges.append(request.rawHeader("Range"));
+    lastReply = new DownloadReply(request, this);
+    return lastReply;
+  }
+};
+
+QJsonObject testStream(int size) {
+  return {{"url", "https://test.googlevideo.com/audio"}, {"contentLength", size}};
+}
 
 // Scripted network: each probe consumes the next answer, then repeats the last.
 struct FakeNetwork {
@@ -103,6 +173,149 @@ class OfflineTest : public QObject {
   Q_OBJECT
 
 private slots:
+  void coverSavesBytesAvailableOnlyAtCompletion() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = dir.filePath("cover.jpg");
+    DownloadNetwork network;
+    FileFetch fetch(&network, QUrl("https://example.test/cover.jpg"), path, 8, 100);
+    QSignalSpy result(&fetch, &FileFetch::finished);
+    fetch.start();
+    network.lastReply->deliver("cover", false);
+    network.lastReply->finish(200);
+    QCOMPARE(result.size(), 1);
+    QCOMPARE(result.first().first().toBool(), true);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("cover"));
+  }
+
+  void failedCoverCleansTemporaryFileBeforeNotifyingAndPreservesPreviousCover() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = writeFile(dir.filePath("cover.jpg"), "old");
+    DownloadNetwork network;
+    FileFetch fetch(&network, QUrl("https://example.test/cover.jpg"), path, 5, 100);
+    QSignalSpy result(&fetch, &FileFetch::finished);
+    fetch.start();
+    network.lastReply->deliver("1234");
+    network.lastReply->deliver("56");
+    QCOMPARE(result.size(), 1);
+    QCOMPARE(result.first().first().toBool(), false);
+    QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden), QStringList{"cover.jpg"});
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("old"));
+  }
+
+  void cancellingOnProgressDoesNotRequestAnotherRange() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    DownloadNetwork network;
+    StreamDownload transfer(&network, testStream(8), dir.filePath("audio.webm"), 8);
+    QSignalSpy result(&transfer, &StreamDownload::finished);
+    connect(&transfer, &StreamDownload::progress, &transfer, &StreamDownload::abort);
+    transfer.start();
+    network.lastReply->deliver("abcd");
+    network.lastReply->finish(206, "bytes 0-3/8");
+    QCOMPARE(network.ranges, QList<QByteArray>{"bytes=0-7"});
+    QCOMPARE(result.size(), 0);
+    QVERIFY(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden).isEmpty());
+  }
+
+  void rangeDownloadCommitsOnlyWhenAllValidatedBytesArrive() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = dir.filePath("audio.webm");
+    DownloadNetwork network;
+    StreamDownload transfer(&network, testStream(8), path, 8);
+    QSignalSpy result(&transfer, &StreamDownload::finished);
+    transfer.start();
+    network.lastReply->deliver("abcd");
+    network.lastReply->finish(206, "bytes 0-3/8");
+    QVERIFY(!QFile::exists(path));
+    QCOMPARE(network.ranges, (QList<QByteArray>{"bytes=0-7", "bytes=4-7"}));
+    network.lastReply->deliver("efgh", false);
+    network.lastReply->finish(206, "bytes 4-7/8");
+    QCOMPARE(result.size(), 1);
+    QCOMPARE(result.first().first().toBool(), true);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("abcdefgh"));
+  }
+
+  void rangeDownloadRejectsInvalidOrInterruptedResponses_data() {
+    QTest::addColumn<int>("status");
+    QTest::addColumn<QByteArray>("range");
+    QTest::addColumn<QByteArray>("body");
+    QTest::addColumn<int>("error");
+    QTest::newRow("unexpected full response") << 200 << QByteArray{} << QByteArray("abcdefgh") << 0;
+    QTest::newRow("wrong start") << 206 << QByteArray("bytes 1-4/8") << QByteArray("abcd") << 0;
+    QTest::newRow("wrong total") << 206 << QByteArray("bytes 0-3/9") << QByteArray("abcd") << 0;
+    QTest::newRow("oversized body") << 206 << QByteArray("bytes 0-7/8") << QByteArray("abcdefghi") << 0;
+    QTest::newRow("short body") << 206 << QByteArray("bytes 0-7/8") << QByteArray("abcd") << 0;
+    QTest::newRow("connection closed") << 206 << QByteArray("bytes 0-7/8") << QByteArray("abcd")
+        << int(QNetworkReply::RemoteHostClosedError);
+  }
+
+  void rangeDownloadRejectsInvalidOrInterruptedResponses() {
+    QFETCH(int, status);
+    QFETCH(QByteArray, range);
+    QFETCH(QByteArray, body);
+    QFETCH(int, error);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = writeFile(dir.filePath("audio.webm"), "previous");
+    DownloadNetwork network;
+    StreamDownload transfer(&network, testStream(8), path, 8);
+    QSignalSpy result(&transfer, &StreamDownload::finished);
+    transfer.start();
+    network.lastReply->deliver(body, false);
+    network.lastReply->finish(status, range, QNetworkReply::NetworkError(error));
+    QCOMPARE(result.size(), 1);
+    QCOMPARE(result.first().first().toBool(), false);
+    QCOMPARE(network.ranges.size(), 1);
+    QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden), QStringList{"audio.webm"});
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("previous"));
+  }
+
+  void rangeDownloadAssemblesSeededFragmentation() {
+    QRandomGenerator random(0x4e554d41);
+    for (int trial = 0; trial < 48; ++trial) {
+      QTemporaryDir dir;
+      QVERIFY(dir.isValid());
+      const auto path = dir.filePath("audio.webm");
+      QByteArray source(random.bounded(50, 850), Qt::Uninitialized);
+      for (auto &byte : source)
+        byte = char(random.bounded(256));
+      DownloadNetwork network;
+      StreamDownload transfer(&network, testStream(int(source.size())), path, source.size());
+      QSignalSpy finished(&transfer, &StreamDownload::finished);
+      transfer.start();
+      for (qsizetype offset = 0; offset < source.size();) {
+        QCOMPARE(network.ranges.constLast(), "bytes=" + QByteArray::number(offset) + "-" + QByteArray::number(source.size() - 1));
+        const auto chunkSize = qMin(qsizetype(random.bounded(1, 65)), source.size() - offset);
+        const auto first = chunkSize / 2;
+        auto *reply = network.lastReply;
+        if (first)
+          reply->deliver(source.mid(offset, first));
+        reply->deliver(source.mid(offset + first, chunkSize - first), false);
+        const auto end = offset + chunkSize - 1;
+        reply->finish(206, "bytes " + QByteArray::number(offset) + "-" + QByteArray::number(end)
+            + "/" + QByteArray::number(source.size()));
+        offset = end + 1;
+        QCOMPARE(QFile::exists(path), offset == source.size());
+      }
+      QCOMPARE(finished.size(), 1);
+      QCOMPARE(finished.first().first().toBool(), true);
+      QFile file(path);
+      QVERIFY(file.open(QIODevice::ReadOnly));
+      QCOMPARE(file.readAll(), source);
+    }
+  }
+
   void initTestCase() {
     QCoreApplication::setOrganizationName(QStringLiteral("SFG545Test"));
     QCoreApplication::setApplicationName(QStringLiteral("NumaTest"));
@@ -446,8 +659,27 @@ private slots:
       QVERIFY(store.save());
     }
     DownloadManager manager(nullptr, nullptr, dir.path());
+    const auto playlistRoot = dir.filePath("local");
+    QString localPlaylistId;
+    {
+      LocalLibrary playlists(playlistRoot);
+      playlists.setDownloads(&manager);
+      localPlaylistId = playlists.createPlaylist(QStringLiteral("Downloaded favorites"));
+      playlists.addTrackToPlaylist(localPlaylistId, QStringLiteral("s1"));
+      playlists.addTrackToPlaylist(localPlaylistId, QStringLiteral("s2"));
+    }
+    LocalLibrary playlists(playlistRoot);
+    playlists.setDownloads(&manager);
+    playlists.openPlaylist(localPlaylistId);
+    const auto playlistTracks = playlists.detail().value("tracks").toList();
+    QCOMPARE(playlistTracks.size(), 2);
+    QCOMPARE(playlistTracks.at(0).toMap().value("id").toString(), QStringLiteral("s1"));
+    QCOMPARE(playlistTracks.at(1).toMap().value("id").toString(), QStringLiteral("s2"));
+    QVERIFY(playlistTracks.at(0).toMap().value("downloaded").toBool());
     OfflineLibrary library(&manager, nullptr, nullptr);
     QCOMPARE(library.songs().size(), 2);
+    QCOMPARE(library.downloadedSongs().first().toMap().value("queueOrigin").toMap().value("kind").toString(),
+             QStringLiteral("downloads"));
     QCOMPARE(library.songs().first().toMap().value("id").toString(), QStringLiteral("s2"));
     QCOMPARE(library.playlists().size(), 1);
     QCOMPARE(library.homeSections().size(), 2);

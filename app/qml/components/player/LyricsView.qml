@@ -34,12 +34,14 @@ Item {
 
     readonly property var lines: NumaLyrics.lines || []
     readonly property bool synced: NumaLyrics.mode === "synced"
+    readonly property var cueStarts: synced ? lines.map(line => highlightStart(line)) : []
+    readonly property bool orderedCues: cueStarts.every((start, i) => i === 0 || cueStarts[i - 1] <= start)
     property int pixelSize: 21
     // A line stays lit until the next one starts; providers often end lines before the last word trails off.
-    // Read lines here so a new track refreshes the highlight even at the same clock value.
-    readonly property int currentIndex: synced && lines.length ? NumaLyrics.indexAt(wordClock) : -1
+    readonly property int currentIndex: synced && NumaLyrics.status === "ready" ? highlightIndex(wordClock) : -1
     readonly property int pauseIndex: synced ? pauseAt(currentIndex, wordClock) : -2
-    readonly property real wordClock: Math.max(0, clock - 0.25)
+    // Match Android's visual lead without changing click-to-seek timestamps.
+    readonly property real wordClock: Math.max(0, clock + (NumaPlayback.playing ? 0.09 : 0))
     readonly property color fillColor: Qt.rgba(accentColor.r * 0.4 + primaryText.r * 0.6,
                                                accentColor.g * 0.4 + primaryText.g * 0.6,
                                                accentColor.b * 0.4 + primaryText.b * 0.6, 1)
@@ -55,19 +57,43 @@ Item {
         return Qt.rgba(color.r, color.g, color.b, alpha);
     }
 
+    function highlightStart(line) {
+        let start = line.startTime ?? Infinity;
+        for (const word of line.words || [])
+            start = Math.min(start, word.startTime ?? Infinity);
+        return start;
+    }
+
+    function highlightIndex(time) {
+        if (!orderedCues) {
+            for (let i = cueStarts.length - 1; i >= 0; --i) {
+                if (cueStarts[i] <= time)
+                    return i;
+            }
+            return -1;
+        }
+        let low = 0;
+        let high = cueStarts.length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (cueStarts[mid] <= time)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        return low - 1;
+    }
+
     // Instrumental gap after a line, or null. -1 stands for the intro before the first line.
     function pauseWindow(index) {
-        const next = lines[index + 1];
-        if (!next)
+        const nextStart = cueStarts[index + 1];
+        if (!Number.isFinite(nextStart))
             return null;
-        if (index < 0) {
-            const first = Number(next.startTime || 0);
-            return first >= 7 ? { start: 0.5, end: first } : null;
-        }
+        if (index < 0)
+            return nextStart >= 7 ? { start: 0.5, end: nextStart } : null;
         const line = lines[index];
-        const start = Number(line.startTime || 0);
-        const nextStart = Number(next.startTime || 0);
-        if (nextStart - start < 7)
+        const start = cueStarts[index];
+        if (!Number.isFinite(start) || nextStart - start < 7)
             return null;
         const words = line.words || [];
         let end = Number(line.endTime || 0);
@@ -303,7 +329,7 @@ Item {
             LyricsPauseDots {
                 id: introPause
                 color: root.fillColor
-                running: root.running
+                running: root.tracking
                 x: root.lines.length && root.lines[0].agentLane === "alternate" ? column.width - implicitWidth : 0
                 active: root.pauseIndex === -1
             }
@@ -451,7 +477,7 @@ Item {
                         LyricsPauseDots {
                             id: pause
                             color: root.fillColor
-                            running: root.running
+                            running: root.tracking
                             x: line.alternate ? parent.width - implicitWidth : 0
                             y: body.y + body.height + 11
                             active: root.pauseIndex === line.index
@@ -498,23 +524,20 @@ Item {
         primaryText: root.primaryText
     }
 
-    // Loading, missing, and idle all share one quiet placeholder.
     LyricsPlaceholder {
-        id: lyricsPlaceholder
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: lyricSkeleton.active ? -(lyricSkeleton.height + 18) / 2 : 0
         width: parent.width - 28
         accentColor: root.accentColor
         primaryText: root.primaryText
     }
 
     LoadingSkeleton {
-        id: lyricSkeleton
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: lyricsPlaceholder.bottom
-        anchors.topMargin: 18
-        width: Math.max(0, Math.min(parent.width - 28, 420))
-        loading: root.running && NumaLyrics.status === "loading"
+        anchors.top: parent.top
+        width: parent.width
+        pageHeight: root.height
+        lyricPixelSize: root.pixelSize
+        loading: root.running && (NumaLyrics.status === "loading"
+            || (NumaLyrics.status === "ready" && !root.built))
         lyrics: true
     }
 }

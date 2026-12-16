@@ -29,21 +29,23 @@ Popup {
     id: root
 
     property var track: ({})
-    // "youtube" or "local". Only a song's own kind can seed a playlist.
-    property string source: root.seedIsLocal || NumaNetwork.offline ? "local" : "youtube"
+    property string source: root.canUseYouTube ? "youtube" : "local"
     readonly property bool hasSeed: Boolean(root.track && root.track.id)
     readonly property bool seedIsLocal: root.hasSeed && String(root.track.id).indexOf("local:") === 0
+    readonly property bool canUseLocal: !root.hasSeed || root.seedIsLocal || NumaDownloads.isDownloaded(root.track.id)
+    readonly property bool canUseYouTube: !root.seedIsLocal && NumaAuth.isSignedIn && !NumaNetwork.offline
     readonly property bool local: root.source === "local"
     readonly property bool canCreate: nameField.text.trim().length > 0
-        && (root.local || !NumaLibrary.saving)
+        && (root.local ? root.canUseLocal : root.canUseYouTube && !NumaLibrary.saving)
 
     function create() {
         if (!root.canCreate)
             return;
         const name = nameField.text;
         if (root.local) {
-            const files = root.seedIsLocal ? [root.track.localPath] : [];
-            NumaLocal.createPlaylist(name, files);
+            const playlistId = NumaLocal.createPlaylist(name);
+            if (root.hasSeed && playlistId)
+                NumaLocal.addTrackToPlaylist(playlistId, root.track.id);
         } else if (root.hasSeed) {
             NumaLibrary.createPlaylist(root.track, name);
         } else {
@@ -88,7 +90,6 @@ Popup {
         refractionEnabled: false
     }
 
-    // One half of the source switch. A song can only live in its own kind of playlist.
     component SourceChoice: Button {
         HandCursor {}
         id: choice
@@ -98,7 +99,7 @@ Popup {
 
         Layout.fillWidth: true
         implicitHeight: 34
-        enabled: (!root.hasSeed || root.seedIsLocal === (value === "local")) && (value === "local" || !NumaNetwork.offline)
+        enabled: value === "local" ? root.canUseLocal : root.canUseYouTube
         onClicked: root.source = value
         contentItem: Text {
             text: choice.text

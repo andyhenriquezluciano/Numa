@@ -31,11 +31,12 @@ StreamDownload::StreamDownload(QNetworkAccessManager *network, const QJsonObject
     : QObject(parent), m_network(network), m_stream(stream), m_path(path), m_maxBytes(maxBytes) {}
 
 StreamDownload::~StreamDownload() {
-  m_done = true;
   abort();
 }
 
 void StreamDownload::start() {
+  if (m_done || m_file)
+    return;
   const QUrl url(m_stream.value("url").toString());
   const double size = m_stream.value("contentLength").toDouble();
   if (url.scheme() != "https" || !(url.host().endsWith(".googlevideo.com") || url.host().endsWith(".c.youtube.com")) || size < 1 ||
@@ -53,21 +54,23 @@ void StreamDownload::start() {
 }
 
 void StreamDownload::abort() {
+  m_done = true;
   if (m_reply) {
     m_reply->disconnect(this);
     m_reply->abort();
     m_reply->deleteLater();
     m_reply = nullptr;
   }
-  if (m_file && m_file->isOpen())
+  if (m_file && m_file->isOpen()) {
     m_file->cancelWriting();
+    m_file->commit();
+  }
 }
 
 void StreamDownload::fail() {
-  abort();
   if (m_done)
     return;
-  m_done = true;
+  abort();
   emit finished(false);
 }
 
@@ -124,7 +127,10 @@ void StreamDownload::fetchChunk() {
       return;
     }
     m_offset = end + 1;
+    const QPointer<StreamDownload> active(this);
     emit progress(m_offset, m_expected);
+    if (!active || m_done)
+      return;
     if (m_offset < m_expected) {
       fetchChunk();
       return;

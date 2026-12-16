@@ -68,12 +68,11 @@ Popup {
                 edgeHighlight: 0.15
                 fresnel: 0.25
             }
-            Rectangle {
+            RoundedSurfaceFrame {
                 anchors.fill: parent
                 radius: 20
-                color: NumaAppearance.surfaceColor
-                border.color: NumaAppearance.borderColor
-                border.width: NumaAppearance.borderWidth
+                fillColor: NumaAppearance.surfaceColor
+                outlineWidth: NumaAppearance.borderWidth
             }
         }
     }

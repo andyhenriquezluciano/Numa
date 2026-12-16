@@ -32,7 +32,9 @@ Item {
     property bool reloading: false
     property Item loadViewport: null
     property string grantedThumbnail: ""
+    property bool retainedThumbnail: false
     property bool completed: false
+    signal loadFailed()
     readonly property string thumbnailCandidate: reloading ? "" : candidates[sourceAttempt] || ""
     readonly property var candidates: {
         const values = [root.sizedSource(root.source), root.source.toString()];
@@ -42,6 +44,9 @@ Item {
         return values.filter((value, index) => value.length > 0 && values.indexOf(value) === index);
     }
     property real radius: 10
+    property bool showLoadingSkeleton: false
+    readonly property bool loadingSkeletonVisible: showLoadingSkeleton && (image.status === Image.Loading || reloading
+        || (loadViewport && image.status === Image.Null && thumbnailCandidate.length > 0))
     // Square bottom corners let a card footer sit flush under the cover.
     property real bottomRadius: radius
     // Shared sizes let shelves, search and the player reuse nearby thumbnail sizes.
@@ -53,8 +58,11 @@ Item {
     readonly property bool hasImage: image.status === Image.Ready
 
     onThumbnailCandidateChanged: syncThumbnailRequest()
+    onCandidatesChanged: syncThumbnailRequest()
     onLoadViewportChanged: syncThumbnailRequest()
     onVisibleChanged: {
+        if (visible && image.status === Image.Error && !retried && !NumaNetwork.offline)
+            retryTimer.restart();
         if (visible && loadViewport && completed && !grantedThumbnail)
             ThumbnailQueue.wake();
     }
@@ -71,8 +79,11 @@ Item {
         if (!completed)
             return;
         ThumbnailQueue.release(root);
-        grantedThumbnail = "";
-        if (loadViewport && thumbnailCandidate)
+        const cached = loadViewport && thumbnailCandidate
+            ? ThumbnailQueue.cachedSource(candidates.slice(sourceAttempt), artworkPixels) : "";
+        retainedThumbnail = cached.length > 0;
+        grantedThumbnail = cached;
+        if (loadViewport && thumbnailCandidate && !retainedThumbnail)
             ThumbnailQueue.request(root);
     }
 
@@ -84,15 +95,26 @@ Item {
 
     function thumbnailDistance() {
         const window = root.Window.window;
-        return distanceFrom(loadViewport) + (window ? distanceFrom(window.contentItem) : 0);
+        if (!loadViewport || width <= 0 || height <= 0)
+            return Infinity;
+        let distance = distanceFrom(loadViewport);
+        // A card in a horizontal rail can also be outside a vertical page.
+        for (let ancestor = loadViewport.parent; ancestor; ancestor = ancestor.parent) {
+            if (ancestor.clip)
+                distance += distanceFrom(ancestor);
+        }
+        return distance + (window ? distanceFrom(window.contentItem) : 0);
     }
 
-    onSourceChanged: {
+    readonly property string sourceSignature: [source.toString()].concat(fallbackSources || []).join("\n")
+    onSourceSignatureChanged: {
         sourceAttempt = 0;
         retried = false;
         retryTimer.stop();
         reloadDelay.stop();
         reloading = false;
+        if (image.status === Image.Error)
+            root.reload();
     }
 
     function sizedSource(value) {
@@ -143,21 +165,30 @@ Item {
     }
 
     Rectangle {
+        id: placeholder
         anchors.fill: parent
         radius: root.radius
         bottomLeftRadius: root.bottomRadius
         bottomRightRadius: root.bottomRadius
-        color: NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#14ffffff"
+        readonly property bool missing: image.status === Image.Error || (image.status === Image.Null && !root.thumbnailCandidate)
+        readonly property bool showingPlaceholder: root.loadingSkeletonVisible
+            || (root.showLoadingSkeleton && root.hasImage && coverSurface.opacity < 1)
+        readonly property color ink: NumaAppearance.textColor
+        color: showingPlaceholder
+            ? Qt.rgba(ink.r, ink.g, ink.b, NumaAppearance.rosePine ? 0.12 : 0.13)
+            : NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#14ffffff"
         antialiasing: true
-        visible: image.status === Image.Error || (image.status === Image.Null && !root.thumbnailCandidate)
-        LucideIcon {
+        visible: showingPlaceholder || missing
+        Loader {
             anchors.centerIn: parent
             width: Math.min(parent.width, parent.height) * 0.45
             height: width
-            name: "music-2"
-            color: NumaAppearance.mutedColor
+            active: placeholder.visible && placeholder.missing && !root.loadingSkeletonVisible
+            sourceComponent: LucideIcon {
+                name: "music-2"
+                color: NumaAppearance.mutedColor
+            }
         }
-
     }
 
     Image {
@@ -172,14 +203,21 @@ Item {
         sourceSize.height: root.artworkPixels
         smooth: true
         onStatusChanged: {
+            if (root.loadViewport && status === Image.Ready)
+                ThumbnailQueue.retain(root.grantedThumbnail, root.artworkPixels);
             if (root.loadViewport && (status === Image.Ready || status === Image.Error))
                 ThumbnailQueue.release(root);
             if (status !== Image.Error)
                 return;
-            if (root.sourceAttempt + 1 < root.candidates.length)
-                root.sourceAttempt += 1;
-            else if (root.visible && !root.retried && !NumaNetwork.offline)
-                retryTimer.start();
+            const attempt = Math.max(root.sourceAttempt, root.candidates.indexOf(source.toString()));
+            if (attempt + 1 < root.candidates.length)
+                root.sourceAttempt = attempt + 1;
+            else if (root.visible && !NumaNetwork.offline) {
+                if (!root.retried)
+                    retryTimer.start();
+                else
+                    root.loadFailed();
+            }
         }
         // Sampled by the mask shader; a hidden Image still provides its texture.
         visible: false
@@ -187,6 +225,7 @@ Item {
 
     // Rounds corners in one pass so cards need no offscreen layers.
     ShaderEffect {
+        id: coverSurface
         readonly property real sourceAspect: image.implicitHeight > 0 ? image.implicitWidth / image.implicitHeight : 1
         readonly property real itemAspect: height > 0 ? width / height : 1
         property var source: image
@@ -198,6 +237,11 @@ Item {
 
         anchors.fill: parent
         visible: root.hasImage
+        opacity: root.hasImage ? 1 : 0
+        Behavior on opacity {
+            enabled: root.hasImage && root.loadViewport !== null && !root.retainedThumbnail && root.thumbnailDistance() === 0
+            OpacityAnimator { duration: 130; easing.type: Easing.OutCubic }
+        }
         fragmentShader: "qrc:/shaders/rounded_artwork.frag.qsb"
     }
 

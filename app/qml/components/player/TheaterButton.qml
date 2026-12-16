@@ -60,8 +60,7 @@ Button {
             radius: 10
             softGlow: true
             showBorder: root.activeFocus || root.outlined
-            border.width: 1
-            border.color: root.activeFocus ? NumaAppearance.textColor : (root.hovered ? "#45ffffff" : "#30ffffff")
+            border.color: root.activeFocus ? NumaAppearance.textColor : outlineColor
             fillColor: "transparent"
         }
     }

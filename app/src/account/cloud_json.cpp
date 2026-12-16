@@ -1,4 +1,6 @@
 #include "account/cloud_json.h"
+#include <QHash>
+#include <QMap>
 #include <QSet>
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -9,20 +11,57 @@ QJsonObject byId(const QJsonArray &rows) {
     for (const auto &value : rows) { auto row = value.toObject(); auto id = row.value("id").toString(); if (!id.isEmpty()) result.insert(id, row); }
     return result;
 }
-QJsonArray orderedValues(QJsonObject map, const QJsonArray &order, bool days = false) {
+QJsonArray orderedValues(QJsonObject map, const QJsonArray &order) {
     QJsonArray out;
     for (auto value : order) {
         const auto row = value.toObject();
-        const auto key = days ? row.value("date").toString() + "|" + row.value("trackId").toString() : row.value("id").toString();
+        const auto key = row.value("id").toString();
         if (map.contains(key)) { out.append(map.take(key)); }
     }
     for (auto it = map.begin(); it != map.end(); ++it) out.append(it.value());
     return out;
 }
+QString dayKey(const QJsonObject &row) {
+    return row.value("date").toString() + "|" + row.value("trackId").toString();
+}
 QJsonObject dayMap(const QJsonArray &rows) {
     QJsonObject out;
-    for (auto value : rows) { auto row = value.toObject(); out.insert(row.value("date").toString() + "|" + row.value("trackId").toString(), row); }
+    for (auto value : rows) { auto row = value.toObject(); out.insert(dayKey(row), row); }
     return out;
+}
+
+QJsonArray appendListeningDays(const QJsonArray &previous, const QJsonArray &pending) {
+    QJsonArray result;
+    QHash<QString, qsizetype> positions;
+    positions.reserve(previous.size());
+    for (const auto &value : previous) {
+        const auto row = value.toObject();
+        const auto key = dayKey(row);
+        const auto position = positions.constFind(key);
+        if (position == positions.cend()) {
+            positions.insert(key, result.size());
+            result.append(row);
+        } else {
+            result.replace(position.value(), row);
+        }
+    }
+    QMap<QString, QJsonObject> newDays;
+    for (const auto &value : pending) {
+        auto row = value.toObject();
+        const auto key = dayKey(row);
+        const auto position = positions.value(key, -1);
+        const auto old = position >= 0 ? result.at(position).toObject() : newDays.value(key);
+        for (const auto *field : {"listens", "heardMs"})
+            row.insert(field, row.value(field).toDouble() + old.value(field).toDouble());
+        if (position >= 0)
+            result.replace(position, row);
+        else
+            newDays.insert(key, row);
+    }
+    // Keep acknowledged rows in place and append new rows in the wire format's original key order.
+    for (auto it = newDays.cbegin(); it != newDays.cend(); ++it)
+        result.append(it.value());
+    return result;
 }
 }
 namespace cloud {
@@ -56,24 +95,42 @@ QJsonObject withoutLocalPlaylists(const QJsonObject &library) {
     if (library.contains("automaticCovers")) out.insert("automaticCovers", automatic);
     return out;
 }
-QVariantList visibleMedia(const QVariantList &items, const QJsonArray &hidden, bool playlists) {
-    QSet<QString> ids; for (auto value : hidden) ids.insert(playlistId(value.toString()));
+static QSet<QString> hiddenIds(const QJsonArray &hidden) {
+    QSet<QString> ids;
+    ids.reserve(hidden.size());
+    for (const auto &value : hidden) ids.insert(playlistId(value.toString()));
+    return ids;
+}
+
+static QVariantList filterMedia(const QVariantList &items, const QSet<QString> &ids, bool playlists) {
+    if (ids.isEmpty()) return items;
     QVariantList out;
+    out.reserve(items.size());
     for (const auto &value : items) {
         const auto row = value.toMap();
         const bool playlist = playlists || row.value("type") == "playlist" || row.value("kind") == "playlist";
+        if (!playlist) {
+            out.append(value);
+            continue;
+        }
         QString id;
         for (const auto &key : {"playlistId", "browseId", "id"}) if (id.isEmpty()) id = row.value(key).toString();
         if (id.isEmpty()) id = row.value("browsePayload").toMap().value("browseId").toString();
-        if (!playlist || !ids.contains(playlistId(id))) out.append(value);
+        if (!ids.contains(playlistId(id))) out.append(value);
     }
     return out;
 }
+QVariantList visibleMedia(const QVariantList &items, const QJsonArray &hidden, bool playlists) {
+    return filterMedia(items, hiddenIds(hidden), playlists);
+}
+
 QVariantList visibleSections(const QVariantList &sections, const QJsonArray &hidden) {
+    const auto ids = hiddenIds(hidden);
     QVariantList out;
+    out.reserve(sections.size());
     for (const auto &value : sections) {
         auto section = value.toMap();
-        const auto items = visibleMedia(section.value("items").toList(), hidden, section.value("key") == "playlists");
+        const auto items = filterMedia(section.value("items").toList(), ids, section.value("key") == "playlists");
         if (items.isEmpty()) continue;
         section.insert("items", items); out.append(section);
     }
@@ -166,13 +223,8 @@ QJsonObject addPending(const QJsonObject &snapshot, const QJsonObject &pending) 
     double total = snapshot.value("listeningTotalMs").toDouble();
     const auto heard = pending.value("heard").toObject(); for (auto it = heard.begin(); it != heard.end(); ++it) total += it.value().toDouble();
     out.insert("listeningTotalMs", total);
-    auto days = dayMap(snapshot.value("listeningDays").toArray());
-    for (auto value : pending.value("days").toArray()) {
-        auto row = value.toObject(); const auto key = row.value("date").toString() + "|" + row.value("trackId").toString(); auto old = days.value(key).toObject();
-        for (const auto *field : {"listens", "heardMs"}) row.insert(field, row.value(field).toDouble() + old.value(field).toDouble());
-        days.insert(key, row);
-    }
-    out.insert("listeningDays", orderedValues(days, snapshot.value("listeningDays").toArray(), true)); return out;
+    out.insert("listeningDays", appendListeningDays(snapshot.value("listeningDays").toArray(), pending.value("days").toArray()));
+    return out;
 }
 QJsonObject fromDesktop(const QVariantMap &media, const QString &kind) {
     QJsonObject out;
@@ -202,7 +254,10 @@ QVariantMap toDesktop(const QJsonObject &media, const QString &kind) {
     QVariantList artists; for (auto value : media.value("artists").toArray()) artists.append(value.isObject() ? value.toObject().value("name").toString() : value.toString());
     out.insert("artists", artists);
     if (kind == "playlist" || kind == "album") {
-        QVariantList tracks; for (const auto value : media.value("tracks").toArray()) tracks.append(toDesktop(value.toObject(), "song"));
+        const auto source = media.value("tracks").toArray();
+        QVariantList tracks;
+        tracks.reserve(source.size());
+        for (const auto &value : source) tracks.append(toDesktop(value.toObject(), "song"));
         out.insert("tracks", tracks); out.insert("playlistId", media.value("id").toString());
         out.insert("totalTrackCount", tracks.size());
         const auto id = media.value("id").toString();

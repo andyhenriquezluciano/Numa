@@ -40,7 +40,8 @@ struct DocsAssistant::Build {
     DocsEmbedder::Vectors vectors;
 };
 
-DocsAssistant::DocsAssistant(const DocsLibrary *docs, DocsEmbedder *embedder, BertTokenizer tokenizer, QObject *parent)
+DocsAssistant::DocsAssistant(const DocsLibrary *docs, DocsEmbedder *embedder,
+                             std::optional<BertTokenizer> tokenizer, QObject *parent)
     : QObject(parent)
     , m_docs(docs)
     , m_embedder(embedder)
@@ -52,12 +53,22 @@ DocsAssistant::DocsAssistant(const DocsLibrary *docs, DocsEmbedder *embedder, Be
     refreshAvailability();
 }
 
+bool DocsAssistant::available() const
+{
+    // Most launches never open Docs. Load the vocabulary only on first use.
+    if (!m_backendAvailable)
+        return false;
+    if (!m_tokenizer)
+        m_tokenizer.emplace();
+    return m_tokenizer->isValid();
+}
+
 void DocsAssistant::refreshAvailability()
 {
-    const bool available = !m_disabled && m_tokenizer.isValid() && m_embedder->available();
-    if (available == m_available)
+    const bool ready = !m_disabled && m_embedder->available();
+    if (ready == m_backendAvailable)
         return;
-    m_available = available;
+    m_backendAvailable = ready;
     emit availableChanged();
 }
 
@@ -80,7 +91,7 @@ void DocsAssistant::setAnswers(const QString &question, const QVariantList &answ
 
 void DocsAssistant::prepare()
 {
-    if (m_available && !m_building && !m_index.ready())
+    if (available() && !m_building && !m_index.ready())
         buildIndex();
 }
 
@@ -93,7 +104,7 @@ void DocsAssistant::ask(const QString &question)
         setBusy(false);
         return;
     }
-    if (!m_available)
+    if (!available())
         return;
     setBusy(true);
     m_debounce.start();
@@ -122,9 +133,9 @@ void DocsAssistant::buildIndex()
     auto build = std::make_shared<Build>();
     build->sequences.reserve(chunks.size() * 2);
     for (const DocsChunk &chunk : std::as_const(chunks))
-        build->sequences.append(m_tokenizer.encode(chunk.bodyText, kMaxTokens));
+        build->sequences.append(m_tokenizer->encode(chunk.bodyText, kMaxTokens));
     for (const DocsChunk &chunk : std::as_const(chunks))
-        build->sequences.append(m_tokenizer.encode(chunk.titleText, kMaxTokens));
+        build->sequences.append(m_tokenizer->encode(chunk.titleText, kMaxTokens));
     m_index.setChunks(std::move(chunks));
     m_building = true;
     embedNextBatch(build);
@@ -168,7 +179,7 @@ void DocsAssistant::finishBuild(const Build &build)
 void DocsAssistant::embedQuestion()
 {
     const QString question = m_pending;
-    m_embedder->embed({m_tokenizer.encode(question, kMaxTokens)},
+    m_embedder->embed({m_tokenizer->encode(question, kMaxTokens)},
                       [this, question](const DocsEmbedder::Vectors &vectors, const QString &error) {
                           if (!error.isEmpty() || vectors.isEmpty()) {
                               fail(error);

@@ -19,7 +19,6 @@
 
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import ".."
 
 Button {
@@ -36,60 +35,13 @@ Button {
     contentItem: LucideIcon { name: "info"; color: NumaAppearance.mutedColor }
     background: Rectangle { radius: 12; color: root.hovered ? "#20ffffff" : "transparent" }
     GlassToolTip { control: root; text: root.Accessible.name }
-    Popup {
+    ConfirmDialog {
         id: information
         objectName: "settingsInformationPopup"
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(460, parent ? parent.width - 40 : 460)
-        modal: true
-        focus: true
-        padding: 24
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: "#44000000" }
-        background: PopupBloomSurface { radius: 20 }
-        contentItem: ColumnLayout {
-            spacing: 20
-            RowLayout {
-                spacing: 12
-                Rectangle {
-                    Layout.preferredWidth: 36
-                    Layout.preferredHeight: 36
-                    radius: 10
-                    color: "#12ffffff"
-                    LucideIcon {
-                        anchors.centerIn: parent
-                        width: 20
-                        height: 20
-                        name: "info"
-                        color: NumaAppearance.accentColor
-                    }
-                }
-                Label {
-                    Layout.fillWidth: true
-                    text: root.heading
-                    font.family: "Inter"
-                    font.pixelSize: 18
-                    font.weight: Font.DemiBold
-                    color: NumaAppearance.textColor
-                    wrapMode: Text.WordWrap
-                }
-            }
-            Label {
-                Layout.fillWidth: true
-                text: root.message
-                color: NumaAppearance.textColor
-                wrapMode: Text.WordWrap
-                font.family: "Inter"
-                font.pixelSize: 14
-                lineHeight: 1.3
-            }
-            SettingsButton {
-                Layout.alignment: Qt.AlignRight
-                Layout.minimumWidth: 104
-                text: qsTr("Close")
-                onClicked: information.close()
-            }
-        }
+        opener: root
+        informational: true
+        title: root.heading
+        message: root.message
+        confirmText: qsTr("Close")
     }
 }

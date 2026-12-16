@@ -24,7 +24,7 @@ import "../docs"
 
 // Screenshot slot. Three states: attached, suggested (the screen you were on
 // when the popup opened, never sent unless you attach it), or empty.
-Rectangle {
+RoundedSurfaceFrame {
     id: root
 
     signal captureRequested
@@ -35,8 +35,7 @@ Rectangle {
 
     implicitHeight: content.implicitHeight + 24
     radius: 12
-    color: "#141815"
-    border.color: root.attached ? "#55a28bc2" : "#2a302b"
+    fillColor: "#141815"
 
     RowLayout {
         id: content

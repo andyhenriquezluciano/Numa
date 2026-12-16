@@ -48,7 +48,7 @@ public:
 
 struct NodeConfig {
   bool enableLan = true;
-  std::uint16_t lanPort = 0; // 0 picks kPreferredLanPort
+  std::uint16_t lanPort = 0; // 0 picks the preferred port, or an ephemeral port for loopback tests.
   int lanAttemptMs = 2500;
   int webrtcAttemptMs = 20000;
   int reconnectWindowMs = 30000;

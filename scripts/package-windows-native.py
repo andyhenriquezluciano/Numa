@@ -92,6 +92,7 @@ def main() -> None:
 
     required = ("QtWebEngineProcess.exe", "Qt6WebEngineCore.dll", "Qt6WebEngineQuick.dll",
                 "platforms/qwindows.dll", "imageformats/qwebp.dll", "webview/qtwebview_webengine.dll",
+                "qml/QtQuick/Controls/impl/qtquickcontrols2implplugin.dll",
                 "qml/QtWebEngine/qtwebenginequickplugin.dll", "resources/icudtl.dat",
                 "resources/qtwebengine_resources.pak", "translations/qtwebengine_locales/en-US.pak",
                 "multimedia/ffmpegmediaplugin.dll", "models/beat-this/beat_this_webgpu.onnx",
@@ -117,7 +118,7 @@ def main() -> None:
         raise SystemExit("7z is required to create the Windows archive")
     # Solid LZMA2 keeps Chromium and FFmpeg from eating the whole release shelf.
     subprocess.run([seven_zip, "a", "-t7z", "-m0=lzma2", "-mx=7", "-md=64m", "-mmt=4", "-ms=on",
-                    str(package), stage.name], cwd=package.parent, check=True)
+                    "-xr!*.qmltypes", str(package), stage.name], cwd=package.parent, check=True)
     subprocess.run([seven_zip, "t", str(package)], check=True)
     print(package)
 

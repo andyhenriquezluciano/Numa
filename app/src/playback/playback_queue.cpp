@@ -329,15 +329,35 @@ void PlaybackController::moveQueueItem(int from, int to) {
   savePlaybackState();
 }
 
-// Some home shelves omit the album link; the watch panel has the exact one.
-void PlaybackController::resolveTrackAlbum() {
-  m_albumRequest = 0;
+void PlaybackController::recoverTrackArtwork(const QString &trackId) {
+  if (!trackId.isEmpty() && m_track.value(QStringLiteral("id")).toString() == trackId &&
+      m_artworkRecoveryTrackId != trackId)
+    resolveTrackAlbum(true);
+}
+
+// The watch panel can fill missing album metadata and artwork from a partial catalog row.
+void PlaybackController::resolveTrackAlbum(bool artworkFailed) {
   const QString id = m_track.value(QStringLiteral("id")).toString();
+  if (m_albumRequest && m_albumRequestTrackId == id) {
+    if (artworkFailed)
+      m_artworkRecoveryTrackId = id;
+    return;
+  }
+  m_albumRequest = 0;
   const QString type = m_track.value(QStringLiteral("type")).toString();
-  if (id.isEmpty() || !m_track.value(QStringLiteral("albumId")).toString().isEmpty() ||
-      (type != QStringLiteral("song") && type != QStringLiteral("track")) ||
+  const bool missingAlbum = m_track.value(QStringLiteral("albumId")).toString().isEmpty();
+  const bool missingArtwork = m_track.value(QStringLiteral("thumbnail")).toString().isEmpty() &&
+      m_track.value(QStringLiteral("artworkUrl")).toString().isEmpty() &&
+      m_track.value(QStringLiteral("coverUrl")).toString().isEmpty() &&
+      m_track.value(QStringLiteral("heroThumbnail")).toString().isEmpty();
+  const bool needsArtwork = (missingArtwork || artworkFailed) && m_artworkRecoveryTrackId != id;
+  if (id.isEmpty() || (!missingAlbum && !needsArtwork) ||
+      (type != QStringLiteral("song") && type != QStringLiteral("track") && type != QStringLiteral("video")) ||
       !m_auth->isSignedIn() || local::isLocalTrackId(id))
     return;
+  if (needsArtwork)
+    m_artworkRecoveryTrackId = id;
+  m_albumRequestTrackId = id;
   m_albumRequest = m_provider->invoke(
       "catalog.track",
       QJsonObject{{"videoId", id}, {"session", m_auth->sessionObject()}});
@@ -381,6 +401,8 @@ void PlaybackController::ensureAutoplay() {
   // Local songs have no "up next" on YouTube; the playlist ends when it ends.
   if (!m_autoplayEnabled || m_autoplayRequest || m_track.isEmpty() ||
       !m_auth->isSignedIn() || local::isLocalTrack(m_track) || offlineMode() || m_repeatMode != "off" ||
+      m_track.value("queueOrigin").toMap().value("kind").toString() == QLatin1String("downloads") ||
+      !m_track.value("localPlaylistId").toString().isEmpty() ||
       m_queue.size() > 3 ||
       m_queueRequest || !m_queueContinuation.isEmpty() ||
       m_autoplaySuppressed == m_track.value("id").toString())

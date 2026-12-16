@@ -27,6 +27,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QtConcurrent/QtConcurrentRun>
+#include <utility>
 
 namespace {
 
@@ -50,11 +51,12 @@ void ArtworkPalette::setSource(const QUrl &source) {
   if (source == m_source)
     return;
   m_source = source;
-  emit sourceChanged();
-
-  abortReply();
   const quint64 generation = ++m_generation;
-  m_loadDelay.stop();
+  m_pendingSample.reset();
+  abortReply();
+  emit sourceChanged();
+  if (generation != m_generation)
+    return;
   if (source.isEmpty()) {
     publish({}, false);
     return;
@@ -69,6 +71,8 @@ void ArtworkPalette::setSource(const QUrl &source) {
   // Keep the old samples for backdrop transitions, but mark them as belonging
   // to the previous cover until this source is decoded.
   publish(m_palette, false);
+  if (generation != m_generation)
+    return;
   if (source.isLocalFile()) {
     sample([path = source.toLocalFile()] {
       QFile file(path);
@@ -106,20 +110,27 @@ void ArtworkPalette::loadRemote() {
 }
 
 void ArtworkPalette::sample(std::function<QByteArray()> readArtwork, quint64 generation) {
+  if (generation != m_generation)
+    return;
+  // Keep only the latest cover when skipping faster than we can decode.
+  if (m_sampling) {
+    m_pendingSample = SampleRequest{std::move(readArtwork), generation};
+    return;
+  }
+  m_sampling = true;
   const QString key = m_source.toString();
   auto *watcher = new QFutureWatcher<QVariantMap>(this);
   connect(watcher, &QFutureWatcher<QVariantMap>::finished, this,
           [this, watcher, generation, key] {
             const QVariantMap palette = watcher->result();
             watcher->deleteLater();
-            if (palette.isEmpty()) {
-              if (generation == m_generation)
-                publish({}, false);
-              return;
-            }
-            paletteCache().insert(key, new QVariantMap(palette));
+            if (!palette.isEmpty())
+              paletteCache().insert(key, new QVariantMap(palette));
             if (generation == m_generation)
-              publish(palette, true);
+              publish(palette, !palette.isEmpty());
+            m_sampling = false;
+            if (auto pending = std::exchange(m_pendingSample, std::nullopt))
+              sample(std::move(pending->readArtwork), pending->generation);
           });
   watcher->setFuture(
       QtConcurrent::run([readArtwork = std::move(readArtwork)]() -> QVariantMap {

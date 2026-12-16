@@ -18,6 +18,7 @@
  */
 
 import QtQuick
+import ".."
 
 // One key cap, or plain separator text such as "or" and "+".
 Item {
@@ -29,14 +30,12 @@ Item {
     implicitWidth: separator ? sepText.implicitWidth : cap.implicitWidth
     implicitHeight: 24
 
-    Rectangle {
+    RoundedSurfaceFrame {
         id: cap
         visible: !token.separator
         anchors.fill: parent
         radius: 6
-        color: NumaAppearance.rosePine ? NumaAppearance.surfaceColor : "#22ffffff"
-        border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#38ffffff"
-        border.width: NumaAppearance.controlBorderWidth
+        fillColor: NumaAppearance.rosePine ? NumaAppearance.surfaceColor : "#22ffffff"
         implicitWidth: capText.implicitWidth + 14
 
         Text {

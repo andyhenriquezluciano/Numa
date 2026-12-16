@@ -2,19 +2,18 @@ import QtQuick
 import QtQuick.Layouts
 import ".."
 
-Rectangle {
+RoundedSurfaceFrame {
     id: root
 
     property string title: qsTr("Why is this unavailable?")
     property string message
-    property color accentColor: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#c4a7e7"
+    property color accentColor: NumaAppearance.rosePine ? NumaAppearance.borderColor
+        : (root.Window.window?.playbackAccentColor ?? NumaAppearance.accentColor)
 
     Layout.fillWidth: true
     implicitHeight: content.implicitHeight + 24
     radius: 12
-    color: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.09)
-    border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.28)
-    border.width: NumaAppearance.controlBorderWidth
+    fillColor: Qt.rgba(accentColor.r, accentColor.g, accentColor.b, 0.09)
 
     RowLayout {
         id: content

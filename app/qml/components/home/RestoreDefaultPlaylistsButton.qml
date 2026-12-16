@@ -20,12 +20,10 @@ Button {
         sync.restoreDefaultPlaylists()
         if (!NumaNetwork.offline) { NumaHome.refreshLibrary(); NumaHome.refresh() }
     }
-    background: Rectangle {
+    background: RoundedSurfaceFrame {
         radius: 10
-        color: NumaAppearance.rosePine ? (root.hovered || root.down ? NumaAppearance.highlightColor : NumaAppearance.overlayColor)
+        fillColor: NumaAppearance.rosePine ? (root.hovered || root.down ? NumaAppearance.highlightColor : NumaAppearance.overlayColor)
             : root.hovered || root.down ? "#14ffffff" : "#10ffffff"
-        border.width: NumaAppearance.controlBorderWidth
-        border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#30ffffff"
     }
     contentItem: Row {
         spacing: 10

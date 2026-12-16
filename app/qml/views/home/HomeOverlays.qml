@@ -42,6 +42,30 @@ Item {
     anchors.fill: parent
     z: 200
 
+    function windowsReleaseNotes(markdown: string): string {
+        const unscoped = [];
+        const windows = [];
+        let platform = "";
+        for (const line of markdown.split(/\r?\n/)) {
+            const heading = line.trim().match(/^(?:#{1,6}\s+|\*\*)(.+?)(?:\*\*|[ \t]+#+)?\s*:?$/);
+            const title = heading ? heading[1].toLowerCase() : "";
+            if (title === "windows" || title === "android") {
+                platform = title;
+                continue;
+            }
+            if (title === "novedades" || title === "what's new" || /^\s*<!--/.test(line))
+                continue;
+            if (/^\s*(?:\[[^\]]+\]\([^)]+\)\s*(?:[·|]\s*)?)+$/.test(line)
+                    && /\.(?:apk|exe)\b/i.test(line))
+                continue;
+            if (!platform)
+                unscoped.push(line);
+            else if (platform === "windows")
+                windows.push(line);
+        }
+        return (platform ? windows : unscoped).join("\n").trim();
+    }
+
     Connections {
         target: NumaUpdates
         function onChanged() {
@@ -56,7 +80,7 @@ Item {
         readonly property bool readyToInstall: NumaUpdates.state === "ready"
         readonly property bool downloading: NumaUpdates.state === "downloading"
         readonly property bool authorizing: NumaUpdates.state === "authorizing"
-        readonly property string notes: (NumaUpdates.releaseNotes || "").trim()
+        readonly property string notes: overlays.windowsReleaseNotes(NumaUpdates.releaseNotes || "")
         readonly property var noteBlocks: /^[-*+][ \t]/.test(notes)
             ? notes.split(/\r?\n(?:[ \t]*\r?\n)*(?=[-*+][ \t])/)
             : [notes]
@@ -321,7 +345,7 @@ Item {
 
         sourceComponent: Component {
             SpotlightSearch {
-                backdrop: overlays.stage
+                backdrop: overlays.stage.searchBackdrop
                 onClosed: spotlightLoader.active = false
                 onPageRequested: function(page) {
                     overlays.shell.navigateTo(page);
@@ -404,7 +428,9 @@ Item {
             const win = overlays.Window.window;
             if (!win)
                 return;
-            if (win.visibility === Window.FullScreen)
+            if (typeof win.toggleNativeFullscreen === "function")
+                win.toggleNativeFullscreen();
+            else if (win.visibility === Window.FullScreen)
                 win.showMaximized();
             else
                 win.showFullScreen();

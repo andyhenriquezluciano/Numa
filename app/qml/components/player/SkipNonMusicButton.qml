@@ -64,8 +64,7 @@ Button {
             radius: 10
             softGlow: true
             showBorder: true
-            border.width: 1
-            border.color: root.activeFocus ? root.textColor : (root.hovered ? "#45ffffff" : "#30ffffff")
+            border.color: root.activeFocus ? root.textColor : outlineColor
             fillColor: "transparent"
         }
     }

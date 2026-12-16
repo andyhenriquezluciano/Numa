@@ -69,32 +69,37 @@ QString ArtworkVideoCache::localUrl(const QString &remote) {
 
   QNetworkRequest request(url);
   request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Numa/3.0"));
+  request.setTransferTimeout(15000);
   QNetworkReply *reply = m_network.get(request);
   m_pending.insert(remote);
   auto tooLarge = std::make_shared<bool>(false);
-  connect(reply, &QNetworkReply::readyRead, this, [reply, out, tooLarge] {
-    if (*tooLarge)
-      return;
+  const auto drain = [reply, out, tooLarge] {
+    if (*tooLarge || out->error() != QFileDevice::NoError)
+      return false;
     if (out->size() + reply->bytesAvailable() > kMaxFileBytes) {
       *tooLarge = true;
-      reply->abort();
-      return;
+      return false;
     }
-    out->write(reply->readAll());
+    const auto bytes = reply->readAll();
+    return out->write(bytes) == bytes.size();
+  };
+  connect(reply, &QNetworkReply::readyRead, this, [reply, drain] {
+    if (!drain())
+      reply->abort();
   });
-  connect(reply, &QNetworkReply::finished, this, [this, reply, out, tooLarge, remote, path] {
+  connect(reply, &QNetworkReply::finished, this, [this, reply, out, tooLarge, drain, remote, path] {
     reply->deleteLater();
     m_pending.remove(remote);
     const auto error = reply->error();
-    if (error == QNetworkReply::NoError && !*tooLarge) {
-      out->write(reply->readAll());
-      if (out->commit()) {
-        prune();
-        emit ready(remote, QUrl::fromLocalFile(path).toString());
-        return;
-      }
+    if (error == QNetworkReply::NoError && drain() && out->commit()) {
+      prune();
+      emit ready(remote, QUrl::fromLocalFile(path).toString());
+      return;
     }
-    out->cancelWriting();
+    if (out->isOpen()) {
+      out->cancelWriting();
+      out->commit(); // Close and discard the temporary file before notifying listeners.
+    }
     // Content errors (4xx and the like) sit in 201-299; the rest may clear up.
     const bool permanent =
         *tooLarge || (error >= QNetworkReply::ContentAccessDenied &&

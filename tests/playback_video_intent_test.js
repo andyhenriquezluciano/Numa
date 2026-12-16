@@ -21,7 +21,7 @@ for (const [name, loading, resumePaused, playing, expected] of [
 }
 
 const theater = readFileSync(new URL('../app/qml/components/player/MusicVideoTheater.qml', import.meta.url), 'utf8');
-const positionHandler = theater.match(/function onPositionChanged\(\) \{([\s\S]*?)\n        \}/)[1];
+const positionHandler = theater.match(/function onPositionChanged\(\) \{[\s\S]*?\n        \}/)[0];
 for (const [name, at, seeks] of [
     ['seek immediately moves the music video', 45, true],
     ['regular ticks leave the video clock alone', 10.25, false],
@@ -33,7 +33,9 @@ for (const [name, at, seeks] of [
             video: { seekable: true, position: 10000, playbackRate: 0.98 },
             syncVideo() { syncs++; },
         };
-        runInNewContext(positionHandler, { root, NumaPlayback: { position: at, audiblePosition: at - 0.1 } });
+        runInNewContext(positionHandler + '; onPositionChanged();', {
+            root, NumaPlayback: { position: at, audiblePosition: at - 0.1 },
+        });
         assert.equal(root.previousAudioPosition, at);
         assert.equal(root.video.position, seeks ? (at - 0.1) * 1000 : 10000);
         assert.equal(syncs, seeks ? 1 : 0);

@@ -11,6 +11,7 @@
 #include <QAudioBuffer>
 #include <QAudioBufferOutput>
 #include <QAudioSink>
+#include <QBuffer>
 #include <QMediaDevices>
 #include <QMediaPlayer>
 #include <QSettings>
@@ -81,6 +82,54 @@ class AdaptiveMixOutputTest : public QObject {
     return active;
   }
 private slots:
+  void shortWritesPreserveStereoFrames() {
+    for (double rate : {1.0, 0.99, 1.01}) {
+      struct ShortSink : QBuffer {
+        qint64 writeData(const char *data, qint64 length) override {
+          return QBuffer::writeData(data, std::min<qint64>(11, length));
+        }
+      } sink;
+      QVERIFY(sink.open(QIODevice::WriteOnly));
+      AudioPipeline output;
+      output.m_sinkDevice = &sink;
+      output.m_partyRate = rate;
+      output.m_pending = noise(12, 43);
+      const QByteArray expected = rate == 1.0 ? output.m_pending.left(24) : output.rateAdjusted(3);
+      // The sink accepts only 11 of the 24 bytes, then the tail in two chunks.
+      QVERIFY(output.writePending(24));
+      QCOMPARE(output.m_sinkRemainder.size(), 5);
+      QVERIFY(output.writePending(2));
+      QVERIFY(output.writePending(3));
+      QCOMPARE(output.m_pending.size() % AudioPipeline::kFrameBytes, 0);
+      QVERIFY(output.writePending(8));
+      QCOMPARE(sink.data(), expected);
+      QVERIFY(output.m_sinkRemainder.isEmpty());
+    }
+  }
+
+  void sustainedPlaybackPreservesStereoAndBoundsTheQueue() {
+    QMediaPlayer player;
+    AudioPipeline output;
+    quiet(output, player);
+    const auto stereo = samples(960, 0.25f, -0.75f);
+    const auto format = AudioPipeline::format();
+    const auto capacity = output.kMaxPendingFrames * output.kFrameBytes;
+    // Simulate ten minutes at 48 kHz, consuming packets as a sink would.
+    // Every minute also exercise a blocked sink and the backlog limit.
+    for (int i = 0; i < 30000; ++i) {
+      const QAudioBuffer packet(stereo, format, qint64(i) * 20000);
+      output.processBuffer(&player, packet);
+      QVERIFY(output.m_pending.size() <= capacity);
+      QVERIFY(output.m_pending.endsWith(stereo));
+      if (i % 3000 >= 120)
+        output.m_pending.remove(0, stereo.size());
+      if (i % 3000 == 120) {
+        QCOMPARE(output.m_pending.size(), capacity - stereo.size());
+        output.m_pending.clear();
+      }
+    }
+    QVERIFY(output.m_pending.isEmpty());
+  }
   void audioFlushTimerRunsOnlyDuringPlayback() {
     QMediaPlayer player;
     AudioPipeline output;

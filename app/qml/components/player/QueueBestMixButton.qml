@@ -56,13 +56,12 @@ Button {
     ToolTip.delay: 600
     onClicked: NumaPlayback.toggleBestMix()
 
-    background: Rectangle {
+    background: RoundedSurfaceFrame {
         radius: 10
         clip: true
-        color: bestMix.tint(panel.accentColor, !bestMix.enabled ? 0.06 : bestMix.down ? 0.3 : bestMix.hovered ? 0.24 : 0.16)
-        border.width: 1
-        border.color: bestMix.activeFocus ? panel.accentColor : bestMix.tint(panel.accentColor, 0.28)
-        Behavior on color { ColorAnimation { duration: 120 } }
+        fillColor: bestMix.tint(panel.accentColor, !bestMix.enabled ? 0.06 : bestMix.down ? 0.3 : bestMix.hovered ? 0.24 : 0.16)
+        border.color: bestMix.activeFocus ? panel.accentColor : outlineColor
+        Behavior on fillColor { ColorAnimation { duration: 120 } }
 
         // Fills left to right while tracks are analyzed.
         Rectangle {

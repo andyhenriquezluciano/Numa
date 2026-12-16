@@ -319,6 +319,7 @@ void DownloadManager::clearAll() {
   for (Job &job : m_jobs)
     abortJob(job);
   m_jobs.clear();
+  m_paused = false;
   m_queue.clear();
   m_requests.clear();
   m_lyricsRequests.clear();

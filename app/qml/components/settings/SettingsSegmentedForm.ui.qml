@@ -19,9 +19,10 @@
 
 import QtQuick
 import QtQuick.Controls
+import ".."
 
 // Rounded single-choice picker. model: [{ value, label, enabled?, tip?, name? }]
-Rectangle {
+RoundedSurfaceFrame {
     id: root
     property var model: [
         { value: "a", label: "First" },
@@ -33,9 +34,7 @@ Rectangle {
     implicitWidth: row.implicitWidth + 6
     implicitHeight: 36
     radius: 10
-    color: "#12ffffff"
-    border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#10ffffff"
-    border.width: NumaAppearance.controlBorderWidth
+    fillColor: "#12ffffff"
     opacity: enabled ? 1 : 0.5
 
     Row {

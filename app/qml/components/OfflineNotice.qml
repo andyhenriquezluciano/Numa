@@ -22,15 +22,14 @@ import QtQuick
 import QtQuick.Controls
 
 // Explains offline mode on the pages it replaces, and offers the manual retry.
-Rectangle {
+RoundedSurfaceFrame {
     id: root
 
     property string detail: qsTr("Showing the music saved on this computer. NÜMA stops retrying after a short wait, so reconnect and try again when you are ready.")
 
     implicitHeight: row.implicitHeight + 28
     radius: 14
-    color: "#0affffff"
-    border.color: "#1cffffff"
+    fillColor: "#0affffff"
     visible: NumaNetwork.offline
 
     Row {

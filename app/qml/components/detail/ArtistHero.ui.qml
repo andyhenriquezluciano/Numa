@@ -285,11 +285,10 @@ Item {
                 color: Qt.rgba(root.accentSoftColor.r, root.accentSoftColor.g, root.accentSoftColor.b, 0.7)
                 visible: !root.portrait
             }
-            Rectangle {
+            RoundedSurfaceFrame {
                 anchors.fill: parent
                 radius: width / 2
-                color: "transparent"
-                border.color: "#1fffffff"
+                fillColor: "transparent"
             }
         }
 
@@ -416,12 +415,11 @@ Item {
             videoLive: backdropVideo.live
         }
 
-        Rectangle {
+        RoundedSurfaceFrame {
             anchors.fill: parent
             radius: parent.radius
             visible: !root.bleeding && root.wideMode
-            color: "transparent"
-            border.color: "#14ffffff"
+            fillColor: "transparent"
         }
     }
 }

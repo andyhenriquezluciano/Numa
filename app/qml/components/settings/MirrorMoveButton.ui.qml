@@ -18,9 +18,10 @@
  */
 
 import QtQuick
+import ".."
 
 // Round arrow button that nudges a mirror up or down the list.
-Rectangle {
+RoundedSurfaceFrame {
     id: btn
 
     property string glyph: "▲"
@@ -30,9 +31,7 @@ Rectangle {
     implicitWidth: 28
     implicitHeight: 28
     radius: 14
-    color: area.pressed ? "#503a70" : area.containsMouse && canMove ? "#24ffffff" : "#12ffffff"
-    border.width: NumaAppearance.controlBorderWidth
-    border.color: NumaAppearance.borderColor
+    fillColor: area.pressed ? "#503a70" : area.containsMouse && canMove ? "#24ffffff" : "#12ffffff"
     opacity: canMove ? 1.0 : 0.35
 
     Text {

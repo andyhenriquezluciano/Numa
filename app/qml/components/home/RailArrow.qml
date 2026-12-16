@@ -44,13 +44,11 @@ Button {
         NumberAnimation { duration: 150 }
     }
 
-    background: Rectangle {
+    background: RoundedSurfaceFrame {
         radius: 10
-        color: NumaAppearance.rosePine ? (root.hovered ? NumaAppearance.highlightColor : NumaAppearance.overlayColor) : root.hovered ? "#f2303430" : "#e01c1e1c"
-        border.width: NumaAppearance.rosePine ? 2 : 1
-        border.color: NumaAppearance.rosePine ? NumaAppearance.accentColor : "#1affffff"
+        fillColor: NumaAppearance.rosePine ? (root.hovered ? NumaAppearance.highlightColor : NumaAppearance.overlayColor) : root.hovered ? "#f2303430" : "#e01c1e1c"
 
-        Behavior on color {
+        Behavior on fillColor {
             ColorAnimation { duration: 140 }
         }
     }

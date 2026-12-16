@@ -19,6 +19,7 @@
 
 import QtQuick
 import QtQuick.Layouts
+import ".."
 
 SettingsSection {
     id: root
@@ -111,13 +112,11 @@ SettingsSection {
     }
 
     SettingsRow {
-        Rectangle {
+        RoundedSurfaceFrame {
             Layout.fillWidth: true
             Layout.preferredHeight: 112
             radius: 12
-            color: "#14ffffff"
-            border.color: NumaAppearance.borderColor
-            border.width: NumaAppearance.controlBorderWidth
+            fillColor: "#14ffffff"
             clip: true
 
             Row {
@@ -137,7 +136,8 @@ SettingsSection {
                         height: Math.max(2, +(root.engine.spectrum[index] || 0) * parent.height)
                         anchors.bottom: parent.bottom
                         radius: 2
-                        color: NumaAppearance.accentColor
+                        color: NumaAppearance.rosePine ? NumaAppearance.accentColor
+                            : (root.Window.window?.playbackAccentColor ?? NumaAppearance.accentColor)
                         opacity: root.engine.enabled ? 0.78 : 0.28
                     }
                 }

@@ -60,8 +60,7 @@ Button {
             radius: 10
             softGlow: true
             showBorder: true
-            border.width: NumaAppearance.controlBorderWidth
-            border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : control.activeFocus ? NumaAppearance.accentColor : control.highlighted ? "#a28bc2" : (control.hovered ? "#45ffffff" : "#30ffffff")
+            border.color: control.activeFocus ? NumaAppearance.accentColor : outlineColor
             fillColor: "transparent"
         }
     }

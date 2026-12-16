@@ -42,12 +42,15 @@ pub struct Planned {
 pub fn plan(engine: &mut SmartCrossfadeEngine, outgoing: &AudioBuffer, incoming: &AudioBuffer,
             input: &Value, offset: f64) -> Result<Planned, String> {
     // V2 consulted queue context before the WSOLA route; album playthroughs stay gapless.
-    let live = numa_transition_planner::invoke("live", input)?;
+    // Both decisions use this pair's input. Drop the bounded JS context with the pair.
+    let mut session = numa_transition_planner::PlannerSession::new()?;
+    let live = session.invoke("live", input)?;
     let context = matches!(live["reason"].as_str().unwrap_or(""), "same-album-gapless"
         | "before-gapless-window" | "blocked-speech-or-live" | "short-duration-guard"
         | "smart-analysis-fallback" | "before-smart-analysis-fallback-window");
     let native = if context { serde_json::json!({"ok": false}) }
-        else { numa_transition_planner::invoke("native", input)? };
+        else { session.invoke("native", input)? };
+    drop(session);
     dump(input, &live, &native);
     let (plan, looped) = if native["ok"] == true {
         let selected = SelectedPlan {

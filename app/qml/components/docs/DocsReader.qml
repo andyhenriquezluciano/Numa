@@ -200,13 +200,12 @@ ColumnLayout {
                 }
 
                 // One panel for the whole page; sections are rows split by hairlines.
-                Rectangle {
+                RoundedSurfaceFrame {
                     Layout.fillWidth: true
                     visible: root.rowSections.length > 0
                     implicitHeight: rows.implicitHeight
                     radius: 16
-                    color: "#0affffff"
-                    border.color: "#1cffffff"
+                    fillColor: "#0affffff"
 
                     ColumnLayout {
                         id: rows
@@ -253,12 +252,11 @@ ColumnLayout {
                         font.capitalization: Font.AllUppercase
                     }
 
-                    Rectangle {
+                    RoundedSurfaceFrame {
                         Layout.fillWidth: true
                         implicitHeight: relatedColumn.implicitHeight
                         radius: 16
-                        color: "#0affffff"
-                        border.color: "#1cffffff"
+                        fillColor: "#0affffff"
 
                         Column {
                             id: relatedColumn
@@ -326,13 +324,12 @@ ColumnLayout {
                 }
 
                 // Previous and next share one panel, split by a hairline.
-                Rectangle {
+                RoundedSurfaceFrame {
                     Layout.fillWidth: true
                     visible: root.previousPage !== null || root.nextPage !== null
                     implicitHeight: 68
                     radius: 16
-                    color: "#0affffff"
-                    border.color: "#1cffffff"
+                    fillColor: "#0affffff"
 
                     RowLayout {
                         anchors.fill: parent

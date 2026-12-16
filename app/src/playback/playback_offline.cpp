@@ -42,8 +42,10 @@ QString PlaybackController::downloadedFileFor(const QVariantMap &track) const {
   if (!m_downloads || local::isLocalTrack(track))
     return {};
   const QString path = m_downloads->audioPathFor(track.value(QStringLiteral("id")).toString());
+  const bool fromDownloads = track.value("queueOrigin").toMap().value("kind").toString() == QLatin1String("downloads")
+      || !track.value("localPlaylistId").toString().isEmpty();
   // Online MAX streams the lossless Qobuz match; the saved copy is YouTube audio.
-  if (path.isEmpty() || (!offlineMode() && qobuzEligible(track)))
+  if (path.isEmpty() || (!fromDownloads && !offlineMode() && qobuzEligible(track)))
     return {};
   return path;
 }

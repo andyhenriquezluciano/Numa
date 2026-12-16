@@ -20,6 +20,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtWebView
+import "../../components"
 
 Item {
     id: root
@@ -299,13 +300,12 @@ Item {
         anchors.fill: parent
 
         // Top Navigation Toolbar
-        Rectangle {
+        RoundedSurfaceFrame {
             id: navBar
             width: parent.width
             height: 48
-            color: "#16191e"
-            border.color: "#252a33"
-            border.width: 1
+            fillColor: "#16191e"
+            outlineWidth: NumaAppearance.borderWidth
 
             Row {
                 anchors.left: parent.left

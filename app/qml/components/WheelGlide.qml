@@ -17,6 +17,7 @@
  * along with Numa. If not, see <https://www.gnu.org/licenses/>.
  */
 
+import Numa
 import QtQuick
 
 // Momentum scrolling for wheel input: notches add velocity, friction bleeds it off,
@@ -34,6 +35,13 @@ FrameAnimation {
     property real maxVelocity: 24000
     property real maxOvershoot: 90
     property bool overshootEnabled: true
+    readonly property Connections thumbnailScroll: Connections {
+        target: root.view
+        function onContentXChanged() { ThumbnailQueue.viewportMoved(); }
+        function onContentYChanged() { ThumbnailQueue.viewportMoved(); }
+        function onWidthChanged() { ThumbnailQueue.viewportMoved(); }
+        function onHeightChanged() { ThumbnailQueue.viewportMoved(); }
+    }
 
     property real velocity: 0
     // Below this speed the remaining travel is under half a pixel.

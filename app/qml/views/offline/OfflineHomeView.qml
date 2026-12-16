@@ -33,7 +33,8 @@ Item {
 
     signal playlistRequested(var playlist)
 
-    function playFrom(items, song) {
+    function playFrom(section, song) {
+        const items = section.key === "downloads" ? NumaOffline.downloadedSongs : section.items;
         const tracks = (items || []).filter(item => item && item.id && !item.unplayable && item.type !== "playlist");
         const index = tracks.findIndex(track => track.id === song.id);
         if (index >= 0)
@@ -80,17 +81,17 @@ Item {
             songsEnabled: true
             homeStyle: true
             onSongRequested: function(song) {
-                root.playFrom(shelf.modelData.items || [], song);
+                root.playFrom(shelf.modelData, song);
             }
             onUnsupportedRequested: function(media) {
                 if (media && media.id && media.type !== "playlist")
-                    root.playFrom(shelf.modelData.items || [], media);
+                    root.playFrom(shelf.modelData, media);
             }
             onMediaRequested: function(media) {
                 if (media.type === "playlist")
                     root.playlistRequested(media);
                 else if (media && media.id)
-                    root.playFrom(shelf.modelData.items || [], media);
+                    root.playFrom(shelf.modelData, media);
             }
             onPlaylistRequested: function(playlist) {
                 root.playlistRequested(playlist);

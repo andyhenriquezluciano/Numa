@@ -25,7 +25,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Autoplay toggle with load and error state.
-Rectangle {
+RoundedSurfaceFrame {
     id: autoplayCard
     required property var panel
 
@@ -37,9 +37,7 @@ Rectangle {
     clip: true
     implicitHeight: autoplayLayout.implicitHeight + 20
     radius: 14
-    color: NumaAppearance.rosePine ? "transparent" : "#10ffffff"
-    border.color: NumaAppearance.rosePine ? "transparent" : "#1affffff"
-    border.width: NumaAppearance.controlBorderWidth
+    fillColor: NumaAppearance.rosePine ? "transparent" : "#10ffffff"
 
     RowLayout {
         id: autoplayLayout

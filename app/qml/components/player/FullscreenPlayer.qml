@@ -28,6 +28,7 @@ FullscreenPlayerForm {
     id: root
 
     open: false
+    smoothViewportRestore: root.Window.window?.restoringMaximizedFromFullscreen ?? false
 
     signal closeRequested()
     signal albumRequested(var album)
@@ -67,10 +68,13 @@ FullscreenPlayerForm {
         target: NumaPlayback
         function onQueueChanged() { root.cancelQueueDrag(); }
     }
+    Connections {
+        target: root.artwork
+        function onArtworkUnavailable() { NumaPlayback.recoverTrackArtwork(root.trackId); }
+    }
     readonly property bool fading: NumaPlayback.crossfadeActive
     property double fadeEndedAt: 0
     property point lastPointer: Qt.point(-1, -1)
-    property int visibilityBeforeNativeFullscreen: Window.Maximized
     // Controls stay up while paused, while in use, or with the queue open.
     readonly property bool chromeHeld: !NumaAppearance.fullscreenAutoHide || !NumaPlayback.playing
         || pane === "queue" || controls.hover.hovered || closeButton.hovered || upNext.area.containsMouse
@@ -94,7 +98,6 @@ FullscreenPlayerForm {
     playing: NumaPlayback.playing
     crossfadeActive: NumaPlayback.crossfadeActive
     crossfadeProgress: NumaPlayback.crossfadeProgress
-    queueOriginTitle: String((NumaPlayback.track.queueOrigin || ({})).title || "")
     animatedArtworkEnabled: NumaAppearance.animatedArtworkEnabled
     animatedArtworkUrl: NumaPlayback.animatedArtworkUrl
     canvasLoop: /\.cnvs\.mp4/.test(NumaPlayback.animatedArtworkUrl || "")
@@ -152,7 +155,6 @@ FullscreenPlayerForm {
             root.restoreWindowVisibility();
             return;
         }
-        root.visibilityBeforeNativeFullscreen = window.visibility;
         if (typeof window.requestFullscreenVisibility === "function")
             window.requestFullscreenVisibility(Window.FullScreen);
         else
@@ -163,7 +165,9 @@ FullscreenPlayerForm {
         const window = root.Window.window;
         if (!window || window.visibility !== Window.FullScreen)
             return;
-        if (typeof window.requestFullscreenVisibility === "function")
+        if (typeof window.toggleNativeFullscreen === "function")
+            window.toggleNativeFullscreen();
+        else if (typeof window.requestFullscreenVisibility === "function")
             window.requestFullscreenVisibility(Window.Maximized);
         else
             window.showMaximized();
@@ -182,9 +186,6 @@ FullscreenPlayerForm {
         }
         queueCurrentTrack = NumaPlayback.track;
         showCurrentQueueSong();
-        const window = root.Window.window;
-        if (window && window.visibility !== Window.FullScreen)
-            root.visibilityBeforeNativeFullscreen = window.visibility;
         forceActiveFocus();
         wake();
     }
@@ -224,7 +225,8 @@ FullscreenPlayerForm {
     BassPulse {
         id: bassPulse
         engine: NumaPlayback.audioEngine
-        running: NumaAppearance.fullscreenPulse && !NumaAppearance.performanceMode && root.visible && NumaPlayback.playing
+        running: NumaAppearance.fullscreenPulse && !NumaAppearance.performanceMode
+                 && !NumaWindowState.fullscreenSavings && root.visible && NumaPlayback.playing
     }
 
     // Keep the display awake while the fullscreen player is playing.
@@ -268,7 +270,8 @@ FullscreenPlayerForm {
     dragHandler.onActiveChanged: if (dragHandler.active) root.Window.window.startSystemMove()
 
     backdrop.warpThrottled: NumaWindowState.backgroundIdle
-    backdrop.warpRunning: !NumaAppearance.performanceMode && root.visible && NumaPlayback.playing && root.Window.window !== null && root.Window.window.visibility !== Window.Minimized
+    backdrop.warpRunning: !NumaWindowState.fullscreenSavings && !NumaAppearance.performanceMode
+        && root.visible && NumaPlayback.playing && root.Window.window !== null && root.Window.window.visibility !== Window.Minimized
     backdrop.warpSpeed: NumaAppearance.performanceMode ? 0 : NumaAppearance.speed
     backdrop.warpIntensity: NumaAppearance.intensity
     backdrop.warpSaturation: NumaAppearance.saturation

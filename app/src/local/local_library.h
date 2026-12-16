@@ -29,6 +29,8 @@
 #include <atomic>
 #include <memory>
 
+class DownloadManager;
+
 namespace local {
 struct ImportResult;
 struct CoverResult;
@@ -56,6 +58,7 @@ public:
   ~LocalLibrary() override;
 
   static QString defaultRoot();
+  void setDownloads(DownloadManager *downloads);
 
   [[nodiscard]] QVariantList playlists() const;
   [[nodiscard]] QVariantList songs() const;
@@ -125,12 +128,14 @@ private:
   void commit(const QString &playlistId = {});
   void refreshCollage(local::PlaylistRecord &playlist);
   void refreshDetail();
+  QVariantMap downloadedTrack(const QString &trackId) const;
   void scheduleSave();
   void finishImport(const local::ImportResult &result, const QString &playlistId);
   void applyCover(const QString &ownerId, bool playlist, const local::CoverResult &result);
   void dropCoverFiles(const QString &still, const QString &animated);
 
   local::LocalStore m_store;
+  DownloadManager *m_downloads{nullptr};
   QVariantMap m_detail;
   QString m_openId;
   QTimer m_saveTimer;

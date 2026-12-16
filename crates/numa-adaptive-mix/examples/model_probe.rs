@@ -1,6 +1,9 @@
 /* Copyright (C) 2026 SFG545. Licensed under the Numa-Only License (OOL-1.0), see LICENSE-OOL. */
 
 //! Reproducible model QA on the same CPU session settings as playback.
+// Keep the worker's MSVC compatibility library linked when probing ORT directly.
+#[cfg(all(target_env = "msvc", target_arch = "x86_64"))]
+use numa_adaptive_mix as _;
 use ort::{session::Session, value::Tensor};
 use std::{env, fs, path::Path, time::Instant};
 fn main() -> Result<(), Box<dyn std::error::Error>> {

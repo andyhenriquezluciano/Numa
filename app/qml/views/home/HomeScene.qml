@@ -40,6 +40,9 @@ Item {
     property real sidebarWidth: width < 1100 ? 76 : 218
     readonly property real queueWidth: Math.round(Math.min(380, Math.max(320, width * 0.26)))
     readonly property alias immersive: immersive
+    // Search glass samples only the artwork and color layers, without rows or controls.
+    readonly property Item searchBackdrop: ((immersive.visible && immersive.ready)
+        || collectionWash.visible || videoAmbient.visible) ? ambientBackdrop : null
     readonly property alias home: home
     readonly property alias topBar: topBar
     readonly property alias offlineHomeLoader: offlineHomeLoader
@@ -118,79 +121,86 @@ Item {
             ? NumaSync.artworkFor(kind === "liked" ? "FEmusic_liked_videos" : identity, "", false) : ""
     }
 
-    ImmersiveBackground {
-        id: immersive
-
+    Item {
+        id: ambientBackdrop
         anchors.fill: parent
-        source: NumaAppearance.immersiveBackground && !NumaAppearance.performanceMode ? (scene.collectionArtwork || scene.playbackArtwork) : ""
-        visible: NumaAppearance.immersiveBackground && !NumaAppearance.performanceMode
-        // The video ambient fully covers it on artist pages; no need to warp underneath.
-        throttled: NumaWindowState.backgroundIdle
-        running: scene.visible && !NumaAppearance.performanceMode && scene.shell.visible && visible && !videoAmbient.covering
-                 && (NumaPlayback.playing || scene.collectionArtwork.length > 0)
-                 && scene.Window.window !== null && scene.Window.window.visibility !== Window.Minimized && scene.Window.window.visibility !== Window.Hidden
-        speed: NumaAppearance.performanceMode ? 0 : NumaAppearance.speed
-        intensity: NumaAppearance.intensity
-        saturation: NumaAppearance.saturation
-        brightness: NumaAppearance.brightness
-    }
 
-    // Use the viewed collection's palette across the whole shell, including
-    // the navigation and title/search area. Other pages keep the mesh.
-    Rectangle {
-        anchors.fill: parent
-        visible: !NumaAppearance.rosePine && (scene.shell.currentPage === "album" || scene.shell.currentPage === "artist" || scene.shell.currentPage === "playlist") && !scene.shell.immersiveReady
+        ImmersiveBackground {
+            id: immersive
 
-        gradient: Gradient {
-            GradientStop {
-                position: 0
-                color: scene.collectionDeep
-            }
+            anchors.fill: parent
+            source: NumaAppearance.immersiveBackground && !NumaAppearance.performanceMode ? (scene.collectionArtwork || scene.playbackArtwork) : ""
+            visible: NumaAppearance.immersiveBackground && !NumaAppearance.performanceMode
+            // The video ambient fully covers it on artist pages; no need to warp underneath.
+            throttled: NumaWindowState.backgroundIdle
+            running: scene.visible && !NumaWindowState.fullscreenSavings && !NumaAppearance.performanceMode
+                     && scene.shell.visible && visible && !videoAmbient.covering
+                     && (NumaPlayback.playing || scene.collectionArtwork.length > 0)
+                     && scene.Window.window !== null && scene.Window.window.visibility !== Window.Minimized && scene.Window.window.visibility !== Window.Hidden
+            speed: NumaAppearance.performanceMode ? 0 : NumaAppearance.speed
+            intensity: NumaAppearance.intensity
+            saturation: NumaAppearance.saturation
+            brightness: NumaAppearance.brightness
+        }
 
-            GradientStop {
-                position: 1
-                color: scene.shell.currentPage === "artist" ? Qt.darker(scene.collectionDeep, 1.5) : scene.collectionInk
+        // Use the viewed collection's palette across the whole shell, including
+        // the navigation and title/search area. Other pages keep the mesh.
+        Rectangle {
+            id: collectionWash
+            anchors.fill: parent
+            visible: !NumaAppearance.rosePine && (scene.shell.currentPage === "album" || scene.shell.currentPage === "artist" || scene.shell.currentPage === "playlist") && !scene.shell.immersiveReady
+
+            gradient: Gradient {
+                GradientStop {
+                    position: 0
+                    color: scene.collectionDeep
+                }
+
+                GradientStop {
+                    position: 1
+                    color: scene.shell.currentPage === "artist" ? Qt.darker(scene.collectionDeep, 1.5) : scene.collectionInk
+                }
+
             }
 
         }
 
-    }
+        Rectangle {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: scene.sidebarWidth
+            visible: !NumaAppearance.rosePine && (scene.shell.currentPage === "album" || scene.shell.currentPage === "artist" || scene.shell.currentPage === "playlist") && !scene.shell.immersiveReady
 
-    Rectangle {
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: scene.sidebarWidth
-        visible: !NumaAppearance.rosePine && (scene.shell.currentPage === "album" || scene.shell.currentPage === "artist" || scene.shell.currentPage === "playlist") && !scene.shell.immersiveReady
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
 
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
+                GradientStop {
+                    position: 0
+                    color: scene.tint(scene.shell.currentPage === "artist" ? scene.collectionDeep : scene.collectionInk, 0.65)
+                }
 
-            GradientStop {
-                position: 0
-                color: scene.tint(scene.shell.currentPage === "artist" ? scene.collectionDeep : scene.collectionInk, 0.65)
-            }
+                GradientStop {
+                    position: 1
+                    color: scene.tint(scene.collectionSeam, 0.22)
+                }
 
-            GradientStop {
-                position: 1
-                color: scene.tint(scene.collectionSeam, 0.22)
             }
 
         }
 
-    }
+        // Colors of the artist page's backdrop video, in place of the artwork background.
+        VideoAmbient {
+            id: videoAmbient
 
-    // Colors of the artist page's backdrop video, in place of the artwork background.
-    VideoAmbient {
-        id: videoAmbient
+            readonly property bool covering: opacity === 1
 
-        readonly property bool covering: opacity === 1
-
-        anchors.fill: parent
-        colors: NumaArtistVideo.ambient
-        opacity: scene.shell.currentPage === "artist" && NumaAppearance.artistVideoBackdrop && !NumaAppearance.performanceMode && ready ? 1 : 0
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: 1200; easing.type: Easing.InOutQuad } }
+            anchors.fill: parent
+            colors: NumaArtistVideo.ambient
+            opacity: scene.shell.currentPage === "artist" && NumaAppearance.artistVideoBackdrop && !NumaAppearance.performanceMode && ready ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 1200; easing.type: Easing.InOutQuad } }
+        }
     }
 
     NavigationSidebar {
@@ -251,15 +261,17 @@ Item {
 
     Loader {
         id: libraryLoader
+        readonly property bool pageOpen: scene.shell.currentPage === "library"
         anchors.fill: home
-        asynchronous: true
-        visible: scene.shell.currentPage === "library"
-        active: scene.shell.currentPage === "library" || scene.shell.retainedPage === "library"
+        // The online page owns the header and each section's loading state.
+        asynchronous: sourceComponent === offlineLibraryComponent
+        visible: pageOpen && status === Loader.Ready
+        active: pageOpen || scene.shell.retainedPage === "library"
         sourceComponent: (NumaNetwork.offline || NumaNetwork.retrying) ? offlineLibraryComponent : onlineLibraryComponent
         onActiveChanged: if (!active) scene.pendingDownloadedSongs = false
         onLoaded: {
-            if (scene.pendingDownloadedSongs && sourceComponent === offlineLibraryComponent)
-                item.filter = "songs";
+            if (scene.pendingDownloadedSongs)
+                item.filter = "downloads";
             scene.pendingDownloadedSongs = false;
         }
     }
@@ -386,8 +398,8 @@ Item {
         onSettingsRequested: scene.shell.openSettings()
         onDownloadedSongsRequested: {
             scene.shell.navigateTo("library");
-            if (libraryLoader.item && libraryLoader.sourceComponent === offlineLibraryComponent)
-                libraryLoader.item.filter = "songs";
+            if (libraryLoader.item)
+                libraryLoader.item.filter = "downloads";
             else
                 scene.pendingDownloadedSongs = true;
         }
@@ -475,9 +487,10 @@ Item {
         anchors.top: topBar.bottom
         anchors.bottom: parent.bottom
         asynchronous: true
-        visible: scene.shell.currentPage === "playlist"
+        visible: scene.shell.currentPage === "playlist" && !playlistPlaceholder.active
         active: scene.shell.currentPage === "playlist" || scene.shell.retainedPage === "playlist"
-        onLoaded: if (scene.shell.currentPage === "playlist") item.forceActiveFocus()
+        onLoaded: if (visible) item.forceActiveFocus()
+        onVisibleChanged: if (visible && item) item.forceActiveFocus()
 
         sourceComponent: Component {
             PlaylistView {
@@ -506,6 +519,15 @@ Item {
                 }
             }
         }
+    }
+
+    Loader {
+        id: playlistPlaceholder
+        anchors.fill: playlistLoader
+        active: scene.shell.currentPage === "playlist"
+            && (playlistLoader.status === Loader.Loading || playlistLoader.status === Loader.Null
+                || (NumaPlaylist.loading && !(NumaPlaylist.detail.tracks || []).length))
+        sourceComponent: PlaylistLoadingSkeleton { bottomInset: scene.dockHeight }
     }
 
     // Pages scroll beneath the floating player; this is the inset they pad by.

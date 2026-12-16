@@ -228,50 +228,15 @@ Item {
         onWheel: function(wheel) { wheel.accepted = true; }
     }
 
-    // The floating bar gets its depth from the backdrop, with a clean rounded edge.
-    Glass {
+    PlayerGlassSurface {
         id: glass
-
         anchors.fill: parent
         backdrop: root.backdrop
         radius: root.cornerRadius
-        live: root.backdropLive
-        shadowOpacity: 0
-        bevelDepth: 0
-        refraction: 0
-        chromaticAberration: 0
-        edgeHighlight: 0
-    }
-
-    // Ink wash keeps white text legible over bright covers.
-    Rectangle {
-        anchors.fill: parent
-        radius: root.cornerRadius
-        color: root.lightTheme ? NumaAppearance.overlayColor : NumaAppearance.rosePine ? NumaAppearance.surfaceColor : root.tint(root.inkColor, 0.52)
-    }
-
-    // Accent wash over the ink, heaviest behind the artwork. Low enough alpha that white text still reads.
-    // Tracks theme.accent, so it rides the same 600ms fade as everything else. Mood lighting, basically.
-    Rectangle {
-        anchors.fill: parent
-        radius: root.cornerRadius
-        visible: !NumaAppearance.rosePine
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: root.tint(root.accentColor, 0.26) }
-            GradientStop { position: 0.45; color: root.tint(root.accentColor, 0.14) }
-            GradientStop { position: 1.0; color: root.tint(root.accentColor, 0.08) }
-        }
-    }
-
-    // Surface frame border matching the compact view window so the bar pops over colorful backdrops.
-    RoundedSurfaceFrame {
-        anchors.fill: parent
-        radius: root.cornerRadius
+        accent: root.accentColor
+        ink: root.inkColor
+        backdropLive: root.backdropLive
         softGlow: !root.canopy
-        showBorder: true
-        fillColor: "transparent"
-        border.width: NumaAppearance.borderWidth
     }
 
     // Edge glow swells to the handoff and settles, in the incoming palette after the midpoint.
@@ -313,6 +278,9 @@ Item {
                 anchors.fill: parent
                 source: root.currentCover
                 incomingSource: root.incomingCover
+                track: NumaPlayback.track
+                incomingTrack: NumaPlayback.crossfadeActive ? NumaPlayback.transitionTrack : null
+                onArtworkUnavailable: NumaPlayback.recoverTrackArtwork(NumaPlayback.track.id || "")
                 transitioning: NumaPlayback.crossfadeActive
                 progress: NumaPlayback.crossfadeProgress
                 radius: artworkSlot.artRadius

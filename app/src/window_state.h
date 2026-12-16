@@ -40,6 +40,7 @@ class WindowState final : public QObject, public QAbstractNativeEventFilter
     Q_PROPERTY(bool idle READ idle NOTIFY idleChanged)
     Q_PROPERTY(bool unfocused READ unfocused NOTIFY unfocusedChanged)
     Q_PROPERTY(bool backgroundIdle READ backgroundIdle NOTIFY backgroundIdleChanged)
+    Q_PROPERTY(bool fullscreenSavings READ fullscreenSavings NOTIFY fullscreenSavingsChanged)
     Q_PROPERTY(bool videoFullScreen READ videoFullScreen NOTIFY videoFullScreenChanged)
 
 public:
@@ -58,8 +59,9 @@ public:
     Q_INVOKABLE void exitCompactMode();
     Q_INVOKABLE void setVideoFullScreen(bool enabled, int restoreVisibility = -1);
     Q_INVOKABLE void leavePlayerFullScreen(bool maximized);
-    // True when the window is hidden, minimized, or reported as covered by the platform.
+    // Visual work can pause when hidden, covered, or another foreground app is fullscreen.
     [[nodiscard]] bool idle() const { return m_idle; }
+    [[nodiscard]] bool fullscreenSavings() const { return m_fullscreenSavings; }
     // True once the app has stayed unfocused past a short grace.
     [[nodiscard]] bool unfocused() const { return m_unfocused; }
     // Idle, or unfocused outside fullscreen. Drives the immersive background frame rate.
@@ -72,6 +74,7 @@ signals:
     void idleChanged();
     void unfocusedChanged();
     void backgroundIdleChanged();
+    void fullscreenSavingsChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -100,6 +103,7 @@ private:
     bool m_idle{false};
     bool m_unfocused{false};
     bool m_backgroundIdle{false};
+    bool m_fullscreenSavings{false};
     bool m_enabled{true};
     bool m_compactFrame{false};
     bool m_wasFullScreenBeforeMinimize{false};

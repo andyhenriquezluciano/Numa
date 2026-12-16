@@ -254,7 +254,7 @@ ColumnLayout {
             opacity: controls.mixGlow
 
             NumberAnimation on sweep {
-                running: mixLabel.visible && controls.visible
+                running: mixLabel.visible && controls.visible && !NumaWindowState.fullscreenSavings
                 from: -2
                 to: 9
                 duration: 1800

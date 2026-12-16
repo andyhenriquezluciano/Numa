@@ -69,6 +69,7 @@ private slots:
     QFile file(QUrl(local).toLocalFile());
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), body);
+    file.close();
     QCOMPARE(cache.localUrl(remote), local);
 
     cache.discard(remote);

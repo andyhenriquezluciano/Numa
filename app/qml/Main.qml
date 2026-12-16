@@ -33,12 +33,21 @@ Window {
     property bool modeTransitionActive: false
     property bool pendingCompactMode: false
     readonly property bool compactActive: homeShell.item !== null && homeShell.item.compactMode
-    readonly property bool fillsScreen: visibility === Window.Maximized || visibility === Window.FullScreen || NumaWindowState.videoFullScreen
+    // Qt can report Windowed briefly while Windows is restoring the maximized frame.
+    readonly property bool fillsScreen: restoringMaximizedFromFullscreen || visibility === Window.Maximized
+        || visibility === Window.FullScreen || NumaWindowState.videoFullScreen
     readonly property bool nativeFullScreen: visibility === Window.FullScreen
+    readonly property bool restoringMaximizedFromFullscreen: fullscreenRestoreTimer.running
     // Height the floating player overlaps at the bottom of scrolling pages.
     property real playerInset: 0
     property color playbackAccentColor: NumaAppearance.mutedColor
     property color playbackAccentInk: "#121212"
+    readonly property Item searchBackdrop: homeShell.item?.searchBackdrop ?? null
+    readonly property color searchTintColor: {
+        const ink = homeShell.item?.playbackGlassInk ?? NumaAppearance.baseColor;
+        const accent = playbackAccentColor;
+        return Qt.tint(ink, Qt.rgba(accent.r, accent.g, accent.b, 0.36));
+    }
 
     function toggleMaximized() {
         if (mainWindow.visibility === Window.Maximized)
@@ -48,19 +57,38 @@ Window {
     }
 
     function requestFullscreenVisibility(targetVisibility) {
+        if (targetVisibility !== Window.FullScreen && enterFullscreenTransition.running) {
+            enterFullscreenTransition.stop();
+            modeTransitionActive = false;
+        }
         if (modeTransitionActive || targetVisibility === visibility)
             return;
-        if (targetVisibility === Window.FullScreen)
+        if (targetVisibility === Window.FullScreen) {
+            fullscreenRestoreTimer.stop();
             enterFullscreenTransition.restart();
-        else if (visibility === Window.FullScreen)
+        } else if (visibility === Window.FullScreen) {
+            fullscreenContentScale = 1;
+            if (targetVisibility === Window.Maximized)
+                fullscreenRestoreTimer.restart();
             NumaWindowState.leavePlayerFullScreen(targetVisibility !== Window.Windowed);
-        else if (targetVisibility === Window.Windowed)
+        } else if (targetVisibility === Window.Windowed) {
             showNormal();
-        else
+        } else {
             showMaximized();
+        }
+    }
+
+    function toggleNativeFullscreen() {
+        requestFullscreenVisibility(nativeFullScreen
+            ? (compactActive ? Window.Windowed : Window.Maximized)
+            : Window.FullScreen);
     }
 
     property real fullscreenContentScale: 1
+    Timer {
+        id: fullscreenRestoreTimer
+        interval: 320
+    }
     SequentialAnimation {
         id: enterFullscreenTransition
         ScriptAction {
@@ -126,7 +154,7 @@ Window {
         if (!modeTransitionActive) minimizeTransition.restart();
     }
     onVisibilityChanged: {
-        if (visibility === Window.Minimized || visibility === Window.Hidden) {
+        if (mainWindow.visibility === Window.Minimized || mainWindow.visibility === Window.Hidden) {
             resumeAnimationPending = true;
         } else if (resumeAnimationPending) {
             resumeAnimationPending = false;
@@ -154,6 +182,7 @@ Window {
     Component.onCompleted: mainWindow.showMaximized()
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
+        | (Qt.platform.os === "windows" ? Qt.WindowSystemMenuHint | Qt.WindowMinimizeButtonHint : 0)
     onClosing: close => {
         // Closing to the tray keeps the music going; the tray menu holds the real exit.
         if (NumaTray.available && NumaTray.closeToTray && NumaAuth.isSignedIn) {
@@ -184,7 +213,6 @@ Window {
             z: 9
             radius: mainWindow.fillsScreen ? 0 : 8
             showBorder: !mainWindow.fillsScreen && !mainWindow.compactActive
-            softGlow: false
             fillColor: "transparent"
             visible: !mainWindow.fillsScreen && !mainWindow.compactActive
         }
@@ -234,7 +262,8 @@ Window {
 
                 // One frame per second while idle.
                 Timer {
-                    running: meshBackgroundContainer.visible && NumaWindowState.idle && mainWindow.visible && !NumaAppearance.performanceMode
+                    running: meshBackgroundContainer.visible && NumaWindowState.idle && !NumaWindowState.fullscreenSavings
+                        && mainWindow.visible && !NumaAppearance.performanceMode
                     interval: 1000
                     repeat: true
                     onTriggered: meshBackground.time = (meshBackground.time + 1.0) % 1000.0
@@ -366,6 +395,23 @@ Window {
             anchors.fill: parent
             active: NumaMusicVideo.open && homeShell.visible
             sourceComponent: Component { MusicVideoTheater {} }
+        }
+
+        Loader {
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            active: homeShell.visible && !mainWindow.compactActive && !NumaWindowState.videoFullScreen
+            z: 90
+            sourceComponent: Component {
+                DownloadProgressControl {
+                    downloads: NumaDownloads
+                    accent: homeShell.item?.playbackGlassAccent ?? mainWindow.playbackAccentColor
+                    ink: homeShell.item?.playbackGlassInk ?? "#0b0d0a"
+                    contentBackdrop: homeShell.item?.fullscreenCovering
+                        ? homeShell.item : homeShell.item?.playbackGlassBackdrop ?? null
+                }
+            }
         }
     }
     }

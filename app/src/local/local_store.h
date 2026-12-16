@@ -25,6 +25,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
+#include <functional>
 
 namespace local {
 
@@ -97,7 +98,8 @@ private:
 // QML-facing shapes, matching the keys YouTube rows already use.
 QVariantMap trackToVariant(const TrackRecord &track);
 QVariantMap playlistToVariant(const PlaylistRecord &playlist, const LocalStore &store);
-QVariantMap playlistDetail(const PlaylistRecord &playlist, const LocalStore &store);
+QVariantMap playlistDetail(const PlaylistRecord &playlist, const LocalStore &store,
+                           const std::function<QVariantMap(const QString &)> &downloadedTrack = {});
 
 // The picture a playlist shows: the user's, else the collage, else nothing.
 QString playlistCover(const PlaylistRecord &playlist, const LocalStore &store);

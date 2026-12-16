@@ -27,7 +27,6 @@ ColumnLayout {
     property string title: "Confirm"
     property string message: ""
     property string confirmText: "Confirm"
-    property bool destructive: false
     property alias cancelButton: cancel
     property alias confirmButton: confirm
 
@@ -46,10 +45,10 @@ ColumnLayout {
     Text {
         Layout.fillWidth: true
         text: body.message
-        color: NumaAppearance.mutedColor
+        color: NumaAppearance.textColor
         font.family: "Inter"
-        font.pixelSize: 13
-        lineHeight: 1.25
+        font.pixelSize: 14
+        lineHeight: 1.3
         wrapMode: Text.WordWrap
     }
 
@@ -68,7 +67,6 @@ ColumnLayout {
         SettingsButton {
             id: confirm
             text: body.confirmText
-            highlighted: body.destructive
         }
     }
 }

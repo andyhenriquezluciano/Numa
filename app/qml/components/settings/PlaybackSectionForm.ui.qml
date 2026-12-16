@@ -121,6 +121,7 @@ ColumnLayout {
         CrossfadeMode { }
 
         SettingsDependencyNotice {
+            Layout.bottomMargin: 16
             visible: root.crossfadeEnabled
                 && (root.audioEngineEnabled || root.adaptiveMode === "adaptive")
             title: root.adaptiveMode === "adaptive"

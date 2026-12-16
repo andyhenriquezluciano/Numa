@@ -62,7 +62,7 @@ public:
   Q_INVOKABLE void deletePlaylist(const QString &playlistId, const QString &title);
   Q_INVOKABLE void loadPlaylistTargets(const QVariantMap &track);
   // Loads targets and asks the shell to show its picker at a window position.
-  Q_INVOKABLE void openPlaylistPicker(const QVariantMap &track, const QPointF &position);
+  Q_INVOKABLE void openPlaylistPicker(const QVariantMap &track, const QPointF &position, bool loadCloudTargets = true);
   Q_INVOKABLE void addToPlaylist(const QVariantMap &track, const QString &playlistId,
                                  const QString &title);
   Q_INVOKABLE void createPlaylist(const QVariantMap &track, const QString &title);

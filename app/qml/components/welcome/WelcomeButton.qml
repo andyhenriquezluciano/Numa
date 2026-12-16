@@ -18,8 +18,9 @@
  */
 
 import QtQuick
+import ".."
 
-Rectangle {
+RoundedSurfaceFrame {
     id: root
 
     property string text
@@ -32,22 +33,22 @@ Rectangle {
     implicitWidth: label.implicitWidth + (compact ? 28 : 48)
     implicitHeight: compact ? 32 : 44
     radius: compact ? 16 : 14
-    color: {
+    fillColor: {
         if (flat)
             return "transparent";
         if (primary)
             return mouse.containsPress ? "#e2e5e9" : (mouse.containsMouse ? "#f4f5f7" : "#ffffff");
         return mouse.containsMouse ? "#252932" : "#181b20";
     }
-    border.color: activeFocus ? "#e5d8f7" : (primary || flat ? "transparent" : "#252932")
-    border.width: activeFocus ? 2 : 1
+    showBorder: activeFocus || (!primary && !flat)
+    border.color: activeFocus ? "#e5d8f7" : outlineColor
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: text
     Keys.onReturnPressed: root.clicked()
     Keys.onSpacePressed: root.clicked()
 
-    Behavior on color {
+    Behavior on fillColor {
         ColorAnimation {
             duration: 120
         }

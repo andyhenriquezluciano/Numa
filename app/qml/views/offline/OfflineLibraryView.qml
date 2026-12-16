@@ -19,6 +19,7 @@
 
 pragma ComponentBehavior: Bound
 
+import "../library/LibraryTracks.js" as LibraryTracks
 import "../../components"
 import "../../components/home"
 import "../library"
@@ -29,7 +30,7 @@ import QtQuick.Controls
 Item {
     id: root
     readonly property Item navigationScroll: filter === "all" ? shelves : filter === "metrics" ? metrics.contentItem
-                                          : filter === "songs" ? songs.navigationScroll : grid
+                                          : isSongs(filter) ? songs.navigationScroll : grid
 
     property string filter: "all"
     // Applies to the songs table; empty keeps the newest-first order.
@@ -39,6 +40,7 @@ Item {
     readonly property var categories: [
         { key: "metrics", title: qsTr("Listening metrics"), empty: qsTr("Songs appear here after 15 seconds of listening.") },
         { key: "songs", title: qsTr("Songs"), empty: qsTr("Songs you download or add from this computer appear here.") },
+        { key: "downloads", title: qsTr("Downloads"), empty: qsTr("Songs you download appear here.") },
         { key: "playlists", title: qsTr("Playlists"), empty: qsTr("Downloaded playlists and playlists made from local files appear here.") }
     ]
     readonly property var offlineSongs: NumaOffline.songs || []
@@ -52,7 +54,10 @@ Item {
     }
     readonly property var loadedSections: categories.map(category => ({
         key: category.key, title: category.title, empty: category.empty,
-        items: category.key === "metrics" ? root.metricTracks : category.key === "songs" ? root.offlineSongs : (typeof NumaSync !== "undefined" && NumaSync.revision >= 0 ? NumaSync.visiblePlaylists(NumaOffline.playlists) : NumaOffline.playlists)
+        items: category.key === "metrics" ? root.metricTracks
+            : category.key === "downloads" ? NumaOffline.downloadedSongs || []
+            : category.key === "songs" ? root.offlineSongs
+            : (typeof NumaSync !== "undefined" && NumaSync.revision >= 0 ? NumaSync.visiblePlaylists(NumaOffline.playlists) : NumaOffline.playlists)
     }))
     readonly property var shelfSections: {
         if (filter !== "all")
@@ -64,12 +69,14 @@ Item {
         const section = loadedSections.find(section => section.key === filter);
         return section ? visibleSection(section) : ({ items: [] });
     }
-    readonly property var counts: Object.fromEntries(loadedSections.map(section => [section.key, section.items.length]))
+    readonly property var counts: LibraryTracks.tally(loadedSections)
     readonly property var queryTokens: query ? query.split(/\s+/) : []
 
     signal playlistRequested(var playlist)
     signal albumRequested(var album)
     signal artistRequested(var artist)
+
+    function isSongs(key) { return key === "songs" || key === "downloads"; }
 
     function matches(item) {
         const text = [item.title, item.artist, item.author, (item.artists || []).join(" "), item.album]
@@ -77,30 +84,11 @@ Item {
         return queryTokens.every(token => text.includes(token));
     }
 
-    function sortValue(item) {
-        if (sortKey === "artist")
-            return (item.artists || []).join(", ") || item.artist;
-        if (sortKey === "duration")
-            return Number(item.durationSeconds) || 0;
-        return item[sortKey] || "";
-    }
-
-    function sortedTracks(items) {
-        const direction = sortDescending ? -1 : 1;
-        const entries = items.map(item => ({ item, key: sortValue(item) }));
-        entries.sort((a, b) => {
-            const left = a.key;
-            const right = b.key;
-            return direction * (typeof left === "number" ? left - right : String(left).localeCompare(String(right)));
-        });
-        return entries.map(entry => entry.item);
-    }
-
     // Filter first, then sort, so the queue plays what the table shows.
     function visibleSection(section) {
         let items = query ? section.items.filter(item => matches(item)) : section.items;
-        if (section.key === "songs" && sortKey)
-            items = sortedTracks(items);
+        if (isSongs(section.key) && sortKey)
+            items = LibraryTracks.sortedTracks(items, sortKey, sortDescending);
         return { key: section.key, title: section.title, empty: section.empty, items: items, total: section.items.length };
     }
 
@@ -179,7 +167,7 @@ Item {
         delegate: Column {
             id: sectionColumn
             required property var modelData
-            readonly property bool songList: modelData.key === "songs" || modelData.key === "metrics"
+            readonly property bool songList: root.isSongs(modelData.key) || modelData.key === "metrics"
             readonly property var shelfSection: ({ key: modelData.key, title: modelData.title,
                                                     items: modelData.items.slice(0, songList ? 24 : 20) })
             width: shelves.width
@@ -255,8 +243,8 @@ Item {
         anchors.top: headerColumn.bottom
         anchors.topMargin: 24
         anchors.bottom: parent.bottom
-        visible: root.filter === "songs"
-        tracks: root.filter === "songs" ? root.selectedSection.items : []
+        visible: root.isSongs(root.filter)
+        tracks: root.isSongs(root.filter) ? root.selectedSection.items : []
         sortKey: root.sortKey
         sortDescending: root.sortDescending
         emptyText: root.sectionStatus(root.selectedSection)

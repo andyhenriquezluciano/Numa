@@ -65,16 +65,24 @@ OfflineLibrary::OfflineLibrary(DownloadManager *downloads, LocalLibrary *local, 
 
 bool OfflineLibrary::offline() const { return m_connectivity && m_connectivity->offline(); }
 
-QVariantList OfflineLibrary::songs() const {
+QVariantList OfflineLibrary::downloadedSongs() const {
   QVariantList list;
   if (m_downloads) {
     const offline::OfflineStore &store = m_downloads->store();
     for (const QString &id : store.order) {
       const auto it = store.tracks.constFind(id);
-      if (it != store.tracks.cend())
-        list.append(offline::trackToVariant(it.value()));
+      if (it != store.tracks.cend() && !m_downloads->audioPathFor(id).isEmpty()) {
+        auto track = offline::trackToVariant(it.value());
+        track.insert(QStringLiteral("queueOrigin"), QVariantMap{{"kind", "downloads"}, {"title", tr("Downloaded songs")}});
+        list.append(track);
+      }
     }
   }
+  return list;
+}
+
+QVariantList OfflineLibrary::songs() const {
+  auto list = downloadedSongs();
   if (m_local) {
     for (const QVariant &song : m_local->songs()) {
       if (!song.toMap().value(QStringLiteral("missing")).toBool())

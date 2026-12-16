@@ -1,7 +1,7 @@
 """Read-only local process sampling; artifacts stay in build/performance.
 
 Linux reads /proc and sysfs for per-thread, GPU, thermal and frequency data.
-Other systems report CPU time and memory per process through ps or tasklist.
+Windows uses tasklist for memory and GetProcessTimes for CPU time. Other systems use ps.
 """
 
 import argparse
@@ -28,7 +28,8 @@ def switches(path):
     return values
 
 
-PROCESS_NAMES = ("numa", "numa-adaptiv")
+# Linux /proc/<pid>/comm truncates names to 15 bytes.
+PROCESS_NAMES = ("numa", "numa-adaptiv", "numa-adaptive-mix"[:15], "numa-adaptive-mix")
 
 
 def wanted(name):
@@ -112,6 +113,25 @@ def ps_processes():
     return result
 
 
+def windows_cpu_seconds(pid):
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:  # The worker can exit between enumeration and sampling.
+        return None
+    try:
+        times = (wintypes.FILETIME * 4)()
+        if not kernel.GetProcessTimes(wintypes.HANDLE(handle), *(ctypes.byref(t) for t in times)):
+            return None
+        # Creation, exit, kernel and user times in 100 ns units.
+        return sum((t.dwHighDateTime << 32) + t.dwLowDateTime for t in times[2:]) / 10_000_000
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+
+
 def tasklist_processes():
     output = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], check=True,
                             capture_output=True, text=True).stdout
@@ -119,7 +139,8 @@ def tasklist_processes():
     for row in csv.reader(output.splitlines()):
         if len(row) >= 5 and wanted(row[0]):
             digits = "".join(c for c in row[4] if c.isdigit())
-            result.append({"pid": int(row[1]), "name": row[0],
+            pid = int(row[1])
+            result.append({"pid": pid, "name": row[0], "cpu_seconds": windows_cpu_seconds(pid),
                            "rss_kib": int(digits) if digits else None})
     return result
 

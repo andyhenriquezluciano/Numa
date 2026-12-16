@@ -28,6 +28,9 @@ import QtQuick.Layouts
 Rectangle {
     id: hero
     required property var panel
+    readonly property real contentInset: 14
+    readonly property real artworkSize: panel.compactMode ? 112 : 96
+    readonly property real progressGap: 10
 
     function timeLabel(seconds) {
         if (!Number.isFinite(seconds) || seconds < 0)
@@ -37,7 +40,7 @@ Rectangle {
     }
 
     Layout.fillWidth: true
-    Layout.preferredHeight: 146
+    Layout.preferredHeight: panel.compactMode ? 152 : 146
     radius: 16
     color: panel.tint(panel.accentColor, 0.08)
     antialiasing: true
@@ -54,17 +57,20 @@ Rectangle {
 
     RowLayout {
         anchors.fill: parent
-        anchors.margins: 14
-        anchors.bottomMargin: 18
+        anchors.margins: hero.contentInset
+        anchors.bottomMargin: panel.compactMode ? hero.height - heroRail.y + hero.progressGap : 18
         spacing: 14
 
         TransitionArtwork {
             id: heroArt
-            Layout.preferredWidth: 96
-            Layout.preferredHeight: 96
+            Layout.preferredWidth: hero.artworkSize
+            Layout.preferredHeight: hero.artworkSize
+            Layout.alignment: panel.compactMode ? Qt.AlignBottom : Qt.AlignVCenter
             radius: 14
-            source: NumaPlayback.track.thumbnail || ""
-            incomingSource: NumaPlayback.transitionTrack.thumbnail || ""
+            showLoadingSkeleton: panel.compactMode
+            track: NumaPlayback.track
+            incomingTrack: NumaPlayback.crossfadeActive ? NumaPlayback.transitionTrack : null
+            onArtworkUnavailable: NumaPlayback.recoverTrackArtwork(NumaPlayback.track.id || "")
             transitioning: NumaPlayback.crossfadeActive
             progress: NumaPlayback.crossfadeProgress
             dissolve: true
@@ -122,7 +128,7 @@ Rectangle {
                             color: panel.accentColor
                             height: 3
                             SequentialAnimation on height {
-                                running: NumaPlayback.playing && panel.visible
+                                running: NumaPlayback.playing && panel.visible && !NumaWindowState.fullscreenSavings
                                 loops: Animation.Infinite
                                 onRunningChanged: if (!running) bar.height = 3
                                 NumberAnimation { to: 10; duration: 260 + bar.index * 90; easing.type: Easing.InOutSine }
@@ -148,7 +154,7 @@ Rectangle {
                     visible: NumaPlayback.crossfadeActive
 
                     NumberAnimation on sweep {
-                        running: heroMixLabel.visible && panel.visible
+                        running: heroMixLabel.visible && panel.visible && !NumaWindowState.fullscreenSavings
                         from: -2
                         to: 9
                         duration: 1800
@@ -346,8 +352,8 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 14
-        anchors.rightMargin: 14
+        anchors.leftMargin: hero.contentInset
+        anchors.rightMargin: hero.contentInset
         anchors.bottomMargin: 10
         height: mixAmount > 0.01 ? 6 : 4
         radius: height / 2

@@ -98,16 +98,18 @@ BertTokenizer::BertTokenizer(const QString &vocabPath)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return;
-    const QList<QByteArray> lines = file.readAll().split('\n');
-    m_vocab.reserve(lines.size());
-    for (qsizetype i = 0; i < lines.size(); ++i) {
-        QString token = QString::fromUtf8(lines.at(i));
+    const QByteArray data = file.readAll();
+    m_vocab.reserve(data.count('\n') + 1);
+    qsizetype start = 0;
+    for (int id = 0; start < data.size(); ++id) {
+        const auto newline = data.indexOf('\n', start);
+        const auto end = newline < 0 ? data.size() : newline;
+        QString token = QString::fromUtf8(data.constData() + start, end - start);
+        start = end + 1;
         while (!token.isEmpty() && token.back().isSpace())
             token.chop(1);
-        // The newline that ends the file leaves one empty element behind.
-        if (token.isEmpty() && i == lines.size() - 1)
-            break;
-        m_vocab.insert(token, static_cast<int>(i));
+        if (!token.isEmpty() || newline >= 0)
+            m_vocab.insert(token, id);
     }
     m_unk = m_vocab.value(QStringLiteral("[UNK]"), -1);
     m_cls = m_vocab.value(QStringLiteral("[CLS]"), -1);

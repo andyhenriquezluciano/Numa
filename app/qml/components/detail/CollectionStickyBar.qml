@@ -45,15 +45,14 @@ Item {
     opacity: shown ? 1 : 0
     Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
-    Rectangle {
+    RoundedSurfaceFrame {
         id: bar
         width: parent.width
         height: parent.height
         y: root.shown ? 0 : -10
         Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         radius: 18
-        color: Qt.rgba(root.inkColor.r, root.inkColor.g, root.inkColor.b, 0.9)
-        border.color: "#16ffffff"
+        fillColor: Qt.rgba(root.inkColor.r, root.inkColor.g, root.inkColor.b, 0.9)
         layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
         layer.effect: MultiEffect {
             shadowEnabled: true

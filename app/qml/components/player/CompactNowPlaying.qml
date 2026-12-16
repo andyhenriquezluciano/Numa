@@ -57,7 +57,7 @@ Item {
         id: bassPulse
         engine: NumaPlayback.audioEngine
         running: popup.open && !panel.lyricsMode && NumaPlayback.playing
-                 && NumaAppearance.fullscreenPulse
+                 && NumaAppearance.fullscreenPulse && !NumaWindowState.fullscreenSavings
     }
 
     Rectangle {
@@ -73,11 +73,10 @@ Item {
             shadowOpacity: 0; shadowSpread: 0; shadowOffsetY: 0
         }
 
-        Rectangle {
+        RoundedSurfaceFrame {
             anchors.fill: parent; radius: panel.radius; antialiasing: true
-            color: NumaAppearance.rosePine ? NumaAppearance.surfaceColor : panel.tint(panel.inkColor, panel.compactMode ? 0.34 : 0.6)
-            border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#26ffffff"
-            border.width: NumaAppearance.bordersEnabled ? NumaAppearance.borderWidth : 0
+            fillColor: NumaAppearance.rosePine ? NumaAppearance.surfaceColor : panel.tint(panel.inkColor, panel.compactMode ? 0.34 : 0.6)
+            outlineWidth: NumaAppearance.borderWidth
         }
 
         Rectangle {
@@ -139,7 +138,7 @@ Item {
                         Layout.fillWidth: true
                         text: panel.lyricsMode
                               ? (NumaLyrics.status === "ready" ? (NumaLyrics.mode === "synced" ? qsTr("Synced to the music") : qsTr("Not time-synced"))
-                                 : NumaLyrics.status === "loading" ? qsTr("Looking around…") : qsTr("Nothing to sing along to"))
+                                 : NumaLyrics.status === "loading" ? "" : qsTr("Nothing to sing along to"))
                               : (NumaPlayback.track.artists || []).join(", ") || NumaPlayback.track.artist || ""
                         color: panel.secondaryText
                         font.family: "Inter"
@@ -222,7 +221,7 @@ Item {
                     Behavior on opacity { enabled: !popup.artworkReactive; NumberAnimation { duration: 500 } }
 
                     SequentialAnimation on breath {
-                        running: popup.open && !panel.lyricsMode && NumaPlayback.playing
+                        running: popup.open && !panel.lyricsMode && NumaPlayback.playing && !NumaWindowState.fullscreenSavings
                                  && !popup.artworkReactive && !NumaAppearance.performanceMode
                         loops: Animation.Infinite
                         NumberAnimation { to: 1; duration: 2600; easing.type: Easing.InOutSine }
@@ -240,8 +239,9 @@ Item {
                         id: compactArt
                         anchors.fill: parent
                         radius: 24
-                        source: parent.visible ? (NumaPlayback.track.thumbnail || "") : ""
-                        incomingSource: parent.visible && NumaPlayback.crossfadeActive ? (NumaPlayback.transitionTrack.thumbnail || "") : ""
+                        track: parent.visible ? NumaPlayback.track : null
+                        incomingTrack: parent.visible && NumaPlayback.crossfadeActive ? NumaPlayback.transitionTrack : null
+                        onArtworkUnavailable: NumaPlayback.recoverTrackArtwork(NumaPlayback.track.id || "")
                         transitioning: NumaPlayback.crossfadeActive
                         progress: NumaPlayback.crossfadeProgress
                         dissolve: true
@@ -271,7 +271,7 @@ Item {
                 LyricsView {
                     anchors.fill: parent
                     visible: panel.lyricsMode
-                    running: visible && popup.open
+                    running: visible && popup.open && !NumaWindowState.fullscreenSavings
                     pixelSize: 21
                     accentColor: panel.accentColor
                     primaryText: panel.primaryText
@@ -284,6 +284,7 @@ Item {
                 spacing: 7
 
                 RoundControl {
+                    objectName: "coverTransport-shuffle"
                     glyph: "shuffle"; label: NumaPlayback.shuffleEnabled ? qsTr("Shuffle on") : qsTr("Shuffle off")
                     active: NumaPlayback.shuffleEnabled; onClicked: NumaPlayback.shuffleEnabled = !NumaPlayback.shuffleEnabled
                 }
@@ -301,6 +302,7 @@ Item {
                     enabled: NumaPlayback.canGoNext && !NumaPlayback.loading; onClicked: NumaPlayback.next()
                 }
                 RoundControl {
+                    objectName: "coverTransport-repeat"
                     glyph: NumaPlayback.repeatMode === "one" ? "repeat-1" : "repeat"; label: qsTr("Repeat")
                     active: NumaPlayback.repeatMode !== "off"; onClicked: NumaPlayback.cycleRepeatMode()
                 }
@@ -349,7 +351,7 @@ Item {
                         opacity: popup.mixAmount
 
                         NumberAnimation on sweep {
-                            running: mixLabel.visible && popup.visible
+                            running: mixLabel.visible && popup.visible && !NumaWindowState.fullscreenSavings
                             from: -2; to: 9; duration: 1800; loops: Animation.Infinite
                         }
 
@@ -442,8 +444,9 @@ Item {
             radius: parent.main ? 12 : 10
             color: parent.main
                 ? (parent.down || parent.hovered ? Qt.darker(panel.accentColor, 1.08) : panel.accentColor)
-                : NumaAppearance.rosePine ? (parent.active || parent.hovered || parent.down ? NumaAppearance.highlightColor : "transparent") : parent.active ? (parent.hovered ? "#3dffffff" : "#2effffff")
-                                               : parent.hovered ? "#1fffffff" : "transparent"
+                : NumaAppearance.rosePine ? (parent.active || parent.hovered || parent.down ? NumaAppearance.highlightColor : "transparent")
+                : parent.active ? panel.tint(panel.accentColor, parent.hovered || parent.down ? 0.30 : 0.20)
+                : parent.hovered ? "#1fffffff" : "transparent"
             border.color: parent.activeFocus ? panel.primaryText : "transparent"
             opacity: parent.enabled ? 1 : 0.4
             scale: parent.main && parent.down ? 0.94 : 1
@@ -451,7 +454,9 @@ Item {
         }
         contentItem: LucideIcon {
             name: parent.glyph
-            color: parent.main ? (NumaAppearance.rosePine ? NumaAppearance.baseColor : panel.playGlyphColor) : !parent.enabled ? "#6b6f68" : parent.active ? NumaAppearance.accentColor : panel.primaryText
+            color: parent.main ? (NumaAppearance.rosePine ? NumaAppearance.baseColor : panel.playGlyphColor)
+                : !parent.enabled ? "#6b6f68"
+                : parent.active ? panel.accentColor : panel.primaryText
             implicitWidth: parent.main ? 19 : 16; implicitHeight: implicitWidth
         }
     }

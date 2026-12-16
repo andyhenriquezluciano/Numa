@@ -30,15 +30,14 @@ ColumnLayout {
     property color primaryText: NumaAppearance.textColor
 
     spacing: 10
-    opacity: NumaLyrics.status !== "ready" ? 1 : 0
-    visible: opacity > 0
+    opacity: NumaLyrics.status === "unavailable" || NumaLyrics.status === "idle" ? 1 : 0
+    visible: NumaLyrics.status !== "loading" && opacity > 0
     Behavior on opacity { NumberAnimation { duration: 220 } }
 
     LucideIcon {
         Layout.alignment: Qt.AlignHCenter
         Layout.preferredWidth: 24
         Layout.preferredHeight: 24
-        visible: NumaLyrics.status !== "loading"
         name: "mic-vocal"
         color: placeholder.accentColor
         opacity: 0.8
@@ -46,8 +45,7 @@ ColumnLayout {
 
     Text {
         Layout.fillWidth: true
-        text: NumaLyrics.status === "loading" ? qsTr("Loading lyrics")
-              : NumaLyrics.status === "unavailable" ? qsTr("Lyrics unavailable")
+        text: NumaLyrics.status === "unavailable" ? qsTr("Lyrics unavailable")
               : qsTr("Play something to see its lyrics")
         color: placeholder.primaryText
         font.family: "Inter"

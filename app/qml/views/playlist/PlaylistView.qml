@@ -434,16 +434,16 @@ Item {
         }
 
         footer: Item {
-            readonly property alias skeletonVisible: playlistSkeleton.active
             width: Math.max(0, scroll.width - 18)
             height: playlistSkeleton.active ? playlistSkeleton.height
-                : NumaPlaylist.loadingPage ? 48 : NumaPlaylist.errorMessage ? 100 : emptyMessage.visible ? 88 : 16
+                : NumaPlaylist.errorMessage ? 100 : emptyMessage.visible ? 88 : 16
 
             LoadingSkeleton {
                 id: playlistSkeleton
                 anchors.top: parent.top
                 width: parent.width
-                loading: NumaPlaylist.loading && root.tracks.length === 0
+                loading: NumaPlaylist.loadingPage
+                immediate: true
                 trackRows: true
                 showAlbum: root.showAlbumColumn
             }
@@ -493,9 +493,6 @@ Item {
 
     PageLoadState {
         anchors.fill: parent
-        loading: NumaPlaylist.loading && root.tracks.length === 0
-        showSkeleton: false
-        showLoadingLine: !scroll.footerItem?.skeletonVisible
         errorMessage: root.tracks.length ? "" : NumaPlaylist.errorMessage
         onRetryRequested: NumaPlaylist.retry()
     }
@@ -518,7 +515,6 @@ Item {
     }
     PlaylistQuickSearch {
         id: quickSearch
-        backdrop: root
         tracks: root.tracks
         detail: root.detail
         onMatchFocused: function(trackIndex) {

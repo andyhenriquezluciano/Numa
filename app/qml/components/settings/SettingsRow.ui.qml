@@ -49,22 +49,21 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: 16
 
-        Rectangle {
+        RoundedSurfaceFrame {
             visible: root.iconName.length > 0
             Layout.preferredWidth: 36
             Layout.preferredHeight: 36
             Layout.alignment: Qt.AlignTop
             radius: 10
-            color: NumaAppearance.theme === "rose_pine_dawn" ? "#fffaf3" : NumaAppearance.theme === "rose_pine" ? "#1f1d2e" : "#12ffffff"
-            border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#10ffffff"
-            border.width: NumaAppearance.controlBorderWidth
+            fillColor: NumaAppearance.theme === "rose_pine_dawn" ? "#fffaf3" : NumaAppearance.theme === "rose_pine" ? "#1f1d2e" : "#12ffffff"
 
             LucideIcon {
                 anchors.centerIn: parent
                 width: 18
                 height: 18
                 name: root.iconName
-                color: NumaAppearance.rosePine ? NumaAppearance.accentColor : "#c4a7e7"
+                color: NumaAppearance.rosePine ? NumaAppearance.accentColor
+                    : (root.Window.window?.playbackAccentColor ?? NumaAppearance.accentColor)
             }
         }
 

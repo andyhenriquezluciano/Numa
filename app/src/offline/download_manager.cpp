@@ -113,7 +113,8 @@ void DownloadManager::setConnectivity(ConnectivityMonitor *monitor) {
   if (!monitor)
     return;
   connect(monitor, &ConnectivityMonitor::lost, this, [this] {
-    failQueued(tr("Waiting for a connection."));
+    if (!m_paused)
+      failQueued(tr("Waiting for a connection."));
   });
   connect(monitor, &ConnectivityMonitor::restored, this, &DownloadManager::retryFailed);
 }
@@ -174,6 +175,30 @@ QString DownloadManager::currentTitle() const {
   return {};
 }
 
+QVariantList DownloadManager::pendingTracks() const {
+  QVariantList rows;
+  const auto append = [&](const Job &job) {
+    rows.append(QVariantMap{
+      {QStringLiteral("track"), job.track},
+      {QStringLiteral("queued"), job.phase == Phase::Queued},
+      {QStringLiteral("progress"), job.progress},
+    });
+  };
+  auto ids = m_jobs.keys();
+  ids.sort();
+  for (const auto &id : ids) {
+    const auto &job = m_jobs.constFind(id).value();
+    if (job.phase != Phase::Queued && job.phase != Phase::Failed)
+      append(job);
+  }
+  for (const auto &id : m_queue) {
+    const auto job = m_jobs.constFind(id);
+    if (job != m_jobs.cend() && job->phase == Phase::Queued)
+      append(*job);
+  }
+  return rows;
+}
+
 bool DownloadManager::enqueue(const QVariantMap &track) {
   if (!eligible(track))
     return false;
@@ -231,7 +256,8 @@ void DownloadManager::downloadAll(const QVariantList &tracks, const QVariantMap 
   if (ids.isEmpty())
     return;
   const bool saved = saveCollection(collection, ids);
-  emit noticeRequested(queued > 0 ? tr("Downloading %n song(s)", nullptr, queued) : tr("Already downloaded."));
+  if (queued == 0)
+    emit noticeRequested(tr("Already downloaded."));
   if (saved)
     touch();
   else
@@ -241,6 +267,11 @@ void DownloadManager::downloadAll(const QVariantList &tracks, const QVariantMap 
 }
 
 void DownloadManager::pump() {
+  if (m_paused && pending() > 0) {
+    activity();
+    return;
+  }
+  m_paused = false;
   if (offline()) {
     failQueued(tr("Waiting for a connection."));
     return;
@@ -431,6 +462,14 @@ void DownloadManager::abortJob(Job &job) {
 }
 
 void DownloadManager::cancel(const QString &id) {
+  if (!m_jobs.contains(id))
+    return;
+  discardJob(id);
+  refreshJobState();
+  pump();
+}
+
+void DownloadManager::discardJob(const QString &id) {
   const auto it = m_jobs.find(id);
   if (it == m_jobs.end())
     return;
@@ -442,6 +481,39 @@ void DownloadManager::cancel(const QString &id) {
   }
   m_queue.removeAll(id);
   m_jobs.erase(it);
+}
+
+void DownloadManager::setPaused(bool paused) {
+  if (m_paused == paused || (paused && pending() == 0))
+    return;
+  m_paused = paused;
+  if (paused) {
+    QStringList interrupted;
+    for (auto it = m_jobs.begin(); it != m_jobs.end(); ++it) {
+      if (it->phase != Phase::Resolving && it->phase != Phase::Transferring)
+        continue;
+      abortJob(*it);
+      QFile::remove(it->path);
+      it->transfer.clear();
+      it->phase = Phase::Queued;
+      it->attempts = 0;
+      it->progress = 0;
+      interrupted.append(it.key());
+    }
+    m_requests.clear();
+    interrupted.sort();
+    m_queue = interrupted + m_queue;
+  }
+  refreshJobState();
+  pump();
+}
+
+void DownloadManager::cancelPending() {
+  const auto ids = m_jobs.keys();
+  for (const auto &id : ids) {
+    if (m_jobs.constFind(id)->phase != Phase::Failed)
+      discardJob(id);
+  }
   refreshJobState();
   pump();
 }

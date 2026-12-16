@@ -1,4 +1,4 @@
-project('Numa', ['c', 'cpp'], version: '2.9', meson_version: '>=1.12.0',
+project('Numa', ['c', 'cpp'], version: '2.9.2', meson_version: '>=1.12.0',
   subproject_dir: 'third_party', default_options: ['cpp_std=c++20', 'b_lto=false'])
 
 cmake = import('cmake')
@@ -442,7 +442,7 @@ if get_option('tests')
   endif
   test('numa_qml_startup', qml_startup_test, timeout: 60,
     env: ['QT_QPA_PLATFORM=offscreen'])
-  qt_test_dep = dependency('qt6', modules: ['Test'])
+  qt_test_dep = dependency('qt6', modules: ['Core', 'Test'])
   backdrop_test_moc = qt6.compile_moc(sources: ['tests/fullscreen_backdrop_test.cpp'],
     headers: ['app/src/appearance/kawarp_background.h'],
     include_directories: app_inc, dependencies: [qt_test_dep, qt_dep])

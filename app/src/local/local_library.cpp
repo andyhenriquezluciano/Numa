@@ -18,6 +18,7 @@
  */
 
 #include "local_library.h"
+#include "offline/download_manager.h"
 #include "local_collage.h"
 #include "local_async.h"
 #include "local_metadata.h"
@@ -48,6 +49,20 @@ LocalLibrary::~LocalLibrary() {
     m_saveTimer.stop();
     m_store.save();
   }
+}
+
+void LocalLibrary::setDownloads(DownloadManager *downloads) {
+  m_downloads = downloads;
+  connect(downloads, &DownloadManager::storeChanged, this, &LocalLibrary::refreshDetail);
+  refreshDetail();
+}
+
+QVariantMap LocalLibrary::downloadedTrack(const QString &trackId) const {
+  if (!m_downloads || m_downloads->audioPathFor(trackId).isEmpty())
+    return {};
+  const auto &tracks = m_downloads->store().tracks;
+  const auto found = tracks.constFind(trackId);
+  return found == tracks.cend() ? QVariantMap{} : offline::trackToVariant(found.value());
 }
 
 QString LocalLibrary::defaultRoot() {
@@ -171,7 +186,7 @@ void LocalLibrary::refreshCollage(PlaylistRecord &playlist) {
 void LocalLibrary::refreshDetail() {
   QVariantMap next;
   if (const PlaylistRecord *playlist = m_store.playlist(m_openId))
-    next = playlistDetail(*playlist, m_store);
+    next = playlistDetail(*playlist, m_store, [this](const QString &id) { return downloadedTrack(id); });
   if (next == m_detail)
     return;
   m_detail = next;
@@ -227,6 +242,8 @@ void LocalLibrary::deletePlaylist(const QString &id, bool removeSongs) {
     if (removeSongs) {
       // Remove library references only; audio and sidecar files belong to the user.
       for (const QString &trackId : removed.trackIds) {
+        if (!m_store.tracks.contains(trackId))
+          continue;
         m_store.tracks.remove(trackId);
         m_store.trackOrder.removeAll(trackId);
         for (PlaylistRecord &playlist : m_store.playlists)
@@ -260,7 +277,7 @@ void LocalLibrary::closePlaylist() {
 
 void LocalLibrary::addTrackToPlaylist(const QString &playlistId, const QString &trackId) {
   PlaylistRecord *playlist = m_store.playlist(playlistId);
-  if (!playlist || !m_store.tracks.contains(trackId))
+  if (!playlist || (!m_store.tracks.contains(trackId) && downloadedTrack(trackId).isEmpty()))
     return;
   if (playlist->trackIds.contains(trackId)) {
     emit noticeRequested(tr("Already in “%1”.").arg(playlist->title));

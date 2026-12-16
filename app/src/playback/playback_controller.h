@@ -194,6 +194,7 @@ public:
   QString autoplayError() const { return m_autoplayError; }
   void setAutoplayEnabled(bool enabled);
   Q_INVOKABLE void retryAutoplay();
+  Q_INVOKABLE void recoverTrackArtwork(const QString &trackId);
   bool playbackPersistenceEnabled() const { return m_persistenceEnabled; }
   void setPlaybackPersistenceEnabled(bool enabled);
   bool youtubeHistoryEnabled() const { return m_youtubeHistoryEnabled; }
@@ -320,7 +321,7 @@ private:
   // Applies the skip/remove setting to flagged tracks waiting in the queue.
   void purgeFlaggedFromQueue();
   void cancelAutoplay();
-  void resolveTrackAlbum();
+  void resolveTrackAlbum(bool artworkFailed = false);
   bool m_autoplayEnabled{true};
   QString m_streamQuality{QStringLiteral("high")};
   bool m_qobuzWasReachable{false};
@@ -332,6 +333,8 @@ private:
   bool m_waitingForAutoplay{false};
   quint64 m_autoplayRequest{0};
   quint64 m_albumRequest{0};
+  QString m_albumRequestTrackId;
+  QString m_artworkRecoveryTrackId;
   QString m_autoplaySeed;
   QString m_autoplaySuppressed;
   QString m_autoplayError;

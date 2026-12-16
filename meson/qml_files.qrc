@@ -34,7 +34,11 @@
     <file alias="app/qml/components/GlassToolTip.qml">../app/qml/components/GlassToolTip.qml</file>
     <file alias="app/qml/components/GlassPopup.qml">../app/qml/components/GlassPopup.qml</file>
     <file alias="app/qml/components/PopupBloomSurface.qml">../app/qml/components/PopupBloomSurface.qml</file>
+    <file alias="app/qml/components/DownloadProgressControl.qml">../app/qml/components/DownloadProgressControl.qml</file>
+    <file alias="app/qml/components/PlayerGlassSurface.qml">../app/qml/components/PlayerGlassSurface.qml</file>
     <file alias="app/qml/components/RoundedSurfaceFrame.qml">../app/qml/components/RoundedSurfaceFrame.qml</file>
+    <file alias="app/qml/components/SidebarSearchField.qml">../app/qml/components/SidebarSearchField.qml</file>
+    <file alias="app/qml/components/TrackRowSurface.qml">../app/qml/components/TrackRowSurface.qml</file>
     <file alias="app/qml/components/LoadingSkeleton.qml">../app/qml/components/LoadingSkeleton.qml</file>
     <file alias="app/qml/components/docs/DocsPopup.qml">../app/qml/components/docs/DocsPopup.qml</file>
     <file alias="app/qml/components/docs/DocsView.qml">../app/qml/components/docs/DocsView.qml</file>
@@ -207,6 +211,7 @@
     <file alias="app/qml/views/library/ListeningMetrics.qml">../app/qml/views/library/ListeningMetrics.qml</file>
     <file alias="app/qml/views/library/LibraryView.qml">../app/qml/views/library/LibraryView.qml</file>
     <file alias="app/qml/views/library/LibraryHeader.qml">../app/qml/views/library/LibraryHeader.qml</file>
+    <file alias="app/qml/views/library/LibraryTracks.js">../app/qml/views/library/LibraryTracks.js</file>
     <file alias="app/qml/views/library/LibraryPill.qml">../app/qml/views/library/LibraryPill.qml</file>
     <file alias="app/qml/views/library/LibrarySongList.qml">../app/qml/views/library/LibrarySongList.qml</file>
     <file alias="app/qml/views/offline/OfflineHomeView.qml">../app/qml/views/offline/OfflineHomeView.qml</file>
@@ -215,6 +220,7 @@
     <file alias="app/qml/views/home/UnderConstructionView.qml">../app/qml/views/home/UnderConstructionView.qml</file>
     <file alias="app/qml/views/album/AlbumView.qml">../app/qml/views/album/AlbumView.qml</file>
     <file alias="app/qml/views/playlist/PlaylistView.qml">../app/qml/views/playlist/PlaylistView.qml</file>
+    <file alias="app/qml/views/playlist/PlaylistLoadingSkeleton.qml">../app/qml/views/playlist/PlaylistLoadingSkeleton.qml</file>
     <file alias="app/qml/views/login/LoginView.qml">../app/qml/views/login/LoginView.qml</file>
     <file alias="app/qml/components/welcome/WelcomeButton.qml">../app/qml/components/welcome/WelcomeButton.qml</file>
     <file alias="app/qml/components/welcome/WelcomeRow.ui.qml">../app/qml/components/welcome/WelcomeRow.ui.qml</file>

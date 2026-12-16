@@ -19,8 +19,9 @@
 
 import QtQuick
 import QtQuick.Layouts
+import ".."
 
-Rectangle {
+RoundedSurfaceFrame {
     id: root
 
     property string title
@@ -31,9 +32,7 @@ Rectangle {
     Layout.fillWidth: true
     implicitHeight: 68
     radius: 14
-    color: "#181b20"
-    border.color: "#252932"
-    border.width: 1
+    fillColor: "#181b20"
 
     RowLayout {
         anchors.fill: parent

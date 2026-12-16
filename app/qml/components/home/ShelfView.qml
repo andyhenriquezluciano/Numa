@@ -36,6 +36,8 @@ Item {
     property bool songsEnabled: false
     // Home layout: song columns with hairlines, plain cards, and edge arrows on hover.
     property bool homeStyle: false
+    property bool loading: false
+    readonly property bool loadingItems: loading && items.length === 0
     // Header "See all" link; swaps the corner controls for hover edge arrows.
     property bool seeAllEnabled: false
     readonly property bool overflows: rail.contentWidth > rail.width + 1
@@ -69,7 +71,7 @@ Item {
         return sectionIndex === 0 ? "landscape" : "compact";
     }
     readonly property bool songlist: presentation === "songlist"
-    readonly property int rows: songlist ? Math.min(4, Math.max(1, items.length))
+    readonly property int rows: songlist ? (loadingItems ? 4 : Math.min(4, Math.max(1, items.length)))
         : presentation === "compact" ? Math.min(4, Math.max(1, Math.ceil(items.length / 4))) : 1
     // Three columns and a peek of the fourth; two on narrow windows.
     readonly property real songColumnWidth: Math.max(240, Math.floor(width >= 1000 ? (width - 48) / 3 - 20 : (width - 24) / 2 - 28))
@@ -111,7 +113,7 @@ Item {
         anchors.top: parent.top
         width: Math.max(0, parent.width - (controls.visible ? controls.width + 18 : seeAll.visible ? seeAll.width + 18 : 0))
         text: root.section.title ? qsTr(root.section.title) : qsTr("Music")
-        color: NumaAppearance.textColor
+        color: root.loading && !root.section.title ? "transparent" : NumaAppearance.textColor
         font.family: "Inter"
         font.pixelSize: 20
         font.weight: root.homeStyle ? Font.Bold : Font.DemiBold
@@ -159,10 +161,9 @@ Item {
                 enabled: usable
                 onClicked: root.moveRail(modelData.direction)
 
-                background: Rectangle {
+                background: RoundedSurfaceFrame {
                     radius: 10
-                    color: shelfButton.hovered && shelfButton.enabled ? "#34362f" : "#252720"
-                    border.color: "#34362f"
+                    fillColor: shelfButton.hovered && shelfButton.enabled ? "#34362f" : "#252720"
                     opacity: shelfButton.enabled ? 1 : 0.42
                 }
 
@@ -215,12 +216,14 @@ Item {
 
     GridView {
         id: rail
+        objectName: "shelfRail"
 
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: title.bottom
         anchors.topMargin: root.songlist ? 10 : 14
         height: root.implicitHeight - 42
+        visible: !root.loadingItems
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flow: GridView.FlowTopToBottom
@@ -258,6 +261,7 @@ Item {
             media: modelData
             plain: root.homeStyle
             preferredWidth: root.cellW
+            showLoadingSkeleton: true
             caption: root.captionFor ? root.captionFor(modelData) : ""
             animatedArtist: root.animatedArtist
             // Last row of each column drops its hairline.
@@ -279,6 +283,32 @@ Item {
             }
             presentation: root.presentation
         }
+    }
+
+    LoadingSkeleton {
+        id: shelfPlaceholder
+        objectName: "shelfLoadingPlaceholder"
+        x: rail.x
+        y: rail.y
+        width: rail.width
+        visible: root.loadingItems
+        loading: true
+        immediate: true
+        cardPresentation: root.presentation
+        cardWidth: root.cellW
+        cardHeight: root.cellH
+        cardColumnStep: rail.cellWidth
+        cardRows: root.rows
+    }
+
+    Rectangle {
+        anchors.left: title.left
+        anchors.verticalCenter: title.verticalCenter
+        visible: root.loading && !root.section.title
+        width: Math.min(parent.width, 160)
+        height: 16
+        radius: 5
+        color: shelfPlaceholder.fill
     }
 
     RailArrow {

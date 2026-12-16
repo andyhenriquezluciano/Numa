@@ -55,8 +55,7 @@ Button {
             radius: 10
             softGlow: true
             showBorder: true
-            border.width: 1
-            border.color: ghost.activeFocus ? ghost.accentSoftColor : (ghost.hovered ? "#45ffffff" : "#30ffffff")
+            border.color: ghost.activeFocus ? ghost.accentSoftColor : outlineColor
             fillColor: "transparent"
         }
     }

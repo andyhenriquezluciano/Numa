@@ -87,7 +87,7 @@ ArtistViewForm {
     heroVideoSource: backdropVideo && NumaArtistVideo.videoId === backdropVideo.id ? NumaArtistVideo.source : ""
     heroVideoTitle: backdropVideo ? backdropVideo.title || "" : ""
     // Runs only while the hero is on screen and the window is shown.
-    heroVideoPlaying: visible && !expandedSection && scroll.contentY < hero.height
+    heroVideoPlaying: visible && !NumaWindowState.fullscreenSavings && !expandedSection && scroll.contentY < hero.height
                       && Window.visibility !== Window.Minimized && Window.visibility !== Window.Hidden
     accentColor: NumaAppearance.rosePine ? NumaAppearance.accentColor : rgb(artistPalette.accent, [183, 155, 237])
     accentSoftColor: NumaAppearance.rosePine ? NumaAppearance.accentColor : rgb(artistPalette.accentSoft, [196, 167, 231])

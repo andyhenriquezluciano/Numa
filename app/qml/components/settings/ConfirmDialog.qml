@@ -19,9 +19,10 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Window
 import ".."
 
-// Modal confirmation for settings that cost bandwidth or delete data.
+// Shared modal for settings explanations and confirmations.
 Popup {
     id: root
 
@@ -29,19 +30,21 @@ Popup {
     property string message
     property string confirmText: qsTr("Confirm")
     property bool destructive: false
+    property bool informational: false
+    property Item opener
 
     signal accepted
 
     parent: Overlay.overlay
     anchors.centerIn: parent
-    width: Math.min(420, parent.width - 48)
-    padding: 22
+    width: Math.min(460, parent.width - 48)
+    padding: 24
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     Overlay.modal: Rectangle {
-        color: "#66000000"
+        color: "#18000000"
     }
 
     enter: Transition {
@@ -53,18 +56,54 @@ Popup {
     }
 
     background: PopupBloomSurface {
-        radius: 14
+        id: surface
+        radius: 20
+        backdrop: {
+            const overlay = root.parent;
+            if (!overlay)
+                return surface.sceneBackdrop;
+            let layer = root.opener;
+            while (layer && layer.parent !== overlay)
+                layer = layer.parent;
+            const underlyingPopup = layer ?? surface.backdropBehind(overlay, surface.parent, surface.sceneBackdrop);
+            return underlyingPopup?.contentItem ?? underlyingPopup;
+        }
+        readonly property color playbackAccent: surface.Window.window?.playbackAccentColor ?? NumaAppearance.accentColor
+        backdropOpacity: 0.76
+        backdropBlurRadius: 24
+        refractionEnabled: false
+        neutralTintColor: {
+            const brightest = Math.max(playbackAccent.r, playbackAccent.g, playbackAccent.b);
+            return Qt.darker(playbackAccent, Math.max(1, brightest / 0.55));
+        }
+        tintOpacity: 0.82
     }
 
     contentItem: ConfirmDialogBody {
+        id: dialogBody
         title: root.title
         message: root.message
         confirmText: root.confirmText
-        destructive: root.destructive
+        cancelButton.visible: !root.informational
+        confirmButton.prominent: root.destructive
         cancelButton.onClicked: root.close()
         confirmButton.onClicked: {
             root.close();
-            root.accepted();
+            if (!root.informational)
+                root.accepted();
         }
     }
+
+    Binding {
+        target: dialogBody.confirmButton
+        property: "buttonColor"
+        when: root.destructive && !NumaAppearance.performanceMode
+        value: {
+            const accent = surface.playbackAccent;
+            const button = dialogBody.confirmButton;
+            return Qt.rgba(accent.r, accent.g, accent.b, button.down ? 0.48 : button.hovered ? 0.38 : 0.26);
+        }
+    }
+
+    onOpened: (informational ? dialogBody.confirmButton : dialogBody.cancelButton).forceActiveFocus()
 }

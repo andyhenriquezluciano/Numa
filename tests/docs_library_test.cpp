@@ -180,7 +180,7 @@ private slots:
         const DocsLibrary library(dir.path());
         const QString bundle = library.bundle();
 
-        QVERIFY(bundle.startsWith(QStringLiteral("# Numa documentation")));
+        QVERIFY(bundle.startsWith(QStringLiteral("# N\u00dcMA documentation")));
         QVERIFY(bundle.contains(QStringLiteral("- a.md (A): First page.")));
         QVERIFY(bundle.contains(QStringLiteral("<!-- page: b -->\n---\ntitle: B")));
         QVERIFY(bundle.indexOf(QStringLiteral("<!-- page: a -->")) < bundle.indexOf(QStringLiteral("<!-- page: b -->")));

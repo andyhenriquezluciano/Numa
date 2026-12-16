@@ -106,6 +106,7 @@ private:
   // Queues the next render frames through the engine, holding the handoff fade.
   bool emitAdaptiveRender(qint64 frames);
   void flushPending();
+  bool writePending(qsizetype free);
   QByteArray rateAdjusted(qint64 frames) const;
   void consumeRateAdjusted(qint64 frames);
 
@@ -129,6 +130,7 @@ private:
   std::unique_ptr<QAudioSink> m_sink;
   QIODevice *m_sinkDevice{nullptr};
   QByteArray m_pending;
+  QByteArray m_sinkRemainder;
   bool m_primed{false};
   bool m_playing{false};
   qint64 m_recoveryAfterMs{0};

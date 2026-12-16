@@ -166,11 +166,10 @@ Item {
                 color: root.tint(root.accentSoftColor, 0.7)
                 visible: !root.artwork && !root.gradientCover && !root.playlistArtwork
             }
-            Rectangle {
+            RoundedSurfaceFrame {
                 anchors.fill: parent
                 radius: root.coverRadius
-                color: "transparent"
-                border.color: "#1affffff"
+                fillColor: "transparent"
                 visible: !root.gradientCover && !root.playlistArtwork
             }
         }
@@ -272,7 +271,7 @@ Item {
                         radius: 10
                         softGlow: true
                         showBorder: true
-                        border.color: playButton.activeFocus ? root.accentSoftColor : (playButton.hovered ? "#45ffffff" : "#30ffffff")
+                        border.color: playButton.activeFocus ? root.accentSoftColor : outlineColor
                         fillColor: "transparent"
                     }
                 }

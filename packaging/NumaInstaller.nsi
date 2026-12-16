@@ -105,7 +105,8 @@ Section "Numa" SecNuma
   ClearErrors
   SetOutPath "$INSTDIR"
 
-  File /r "${STAGE_DIR}\*.*"
+  ; Qt Creator type descriptions are not used by the QML runtime.
+  File /r /x *.qmltypes "${STAGE_DIR}\*.*"
   IfErrors 0 +3
     SetErrorLevel 2
     Abort

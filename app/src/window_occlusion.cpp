@@ -90,8 +90,44 @@ bool isCovered(HWND hwnd)
     DeleteObject(remaining);
     return covered;
 }
+
+bool foregroundIsFullscreen()
+{
+    const HWND foreground = GetForegroundWindow();
+    if (!foreground || foreground == GetDesktopWindow() || foreground == GetShellWindow()
+        || !isOpaqueCover(foreground))
+        return false;
+    wchar_t className[64]{};
+    GetClassNameW(foreground, className, 64);
+    if (lstrcmpW(className, L"WorkerW") == 0 || lstrcmpW(className, L"Shell_TrayWnd") == 0
+        || lstrcmpW(className, L"Shell_SecondaryTrayWnd") == 0)
+        return false;
+
+    RECT frame{};
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    if (!frameRect(foreground, &frame)
+        || !GetMonitorInfoW(MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL), &monitor))
+        return false;
+    const auto rect = [](const RECT &bounds) {
+        return QRect(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
+    };
+    const auto style = GetWindowLongPtrW(foreground, GWL_STYLE);
+    const bool framedMaximized = IsZoomed(foreground) && (style & WS_CAPTION) == WS_CAPTION;
+    return WindowOcclusion::isFullscreenFrame(rect(frame), rect(monitor.rcMonitor), framedMaximized);
+}
 }
 #endif
+
+bool WindowOcclusion::isFullscreenFrame(const QRect &frame, const QRect &monitor, bool framedMaximized)
+{
+    // Account for one or two physical pixels of rounding in native window bounds.
+    constexpr int tolerance = 2;
+    return !framedMaximized && frame.isValid() && monitor.isValid()
+        && qAbs(frame.left() - monitor.left()) <= tolerance
+        && qAbs(frame.top() - monitor.top()) <= tolerance
+        && qAbs(frame.right() - monitor.right()) <= tolerance
+        && qAbs(frame.bottom() - monitor.bottom()) <= tolerance;
+}
 
 WindowOcclusion::WindowOcclusion(QObject *parent) : QObject(parent)
 {
@@ -173,7 +209,16 @@ bool WindowOcclusion::nativeEventFilter(const QByteArray &eventType, void *messa
 void WindowOcclusion::pollWindows()
 {
 #if defined(Q_OS_WIN)
-    if (m_window)
-        setOccluded(isCovered(reinterpret_cast<HWND>(m_window->winId())));
+    if (!m_window) {
+        m_timer.stop();
+        return;
+    }
+    const bool fullscreen = foregroundIsFullscreen();
+    if (!fullscreen)
+        setOccluded(m_window->isVisible() && isCovered(reinterpret_cast<HWND>(m_window->winId())));
+    if (fullscreen != m_externalFullscreen) {
+        m_externalFullscreen = fullscreen;
+        emit externalFullscreenChanged();
+    }
 #endif
 }

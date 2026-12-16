@@ -112,7 +112,7 @@ ColumnLayout {
                 searchInput.forceActiveFocus();
             }
             background: Rectangle {
-                radius: 14
+                radius: 8
                 color: clearButton.hovered ? "#22ffffff" : "transparent"
             }
             contentItem: Text {
@@ -124,12 +124,11 @@ ColumnLayout {
             }
         }
 
-        Rectangle {
+        RoundedSurfaceFrame {
             Layout.preferredHeight: 22
             Layout.preferredWidth: escLabel.implicitWidth + 12
             radius: 5
-            color: "#24ffffff"
-            border.color: "#38ffffff"
+            fillColor: "#24ffffff"
 
             Text {
                 id: escLabel
@@ -189,7 +188,7 @@ ColumnLayout {
 
         ScrollBar.vertical: ThemedScrollBar { width: 4; padding: 0; policy: ScrollBar.AsNeeded }
 
-        delegate: Rectangle {
+        delegate: RoundedSurfaceFrame {
             id: rowItem
             required property var modelData
             required property int index
@@ -197,10 +196,9 @@ ColumnLayout {
             width: resultsList.width
             height: 50
             radius: 8
-            color: index === content.controller.activeIndex ? "#26ffffff"
+            fillColor: index === content.controller.activeIndex ? "#26ffffff"
                 : rowMouse.containsMouse ? "#12ffffff" : "transparent"
-            border.color: index === content.controller.activeIndex ? "#40ffffff" : "transparent"
-            border.width: 1
+            showBorder: index === content.controller.activeIndex
 
             RowLayout {
                 anchors.fill: parent
@@ -212,6 +210,8 @@ ColumnLayout {
                     Layout.preferredWidth: 34
                     Layout.preferredHeight: 34
                     RoundedArtwork {
+                        loadViewport: resultsList
+                        showLoadingSkeleton: true
                         anchors.fill: parent
                         radius: rowItem.modelData.category === "artists" ? 17 : 5
                         source: rowItem.modelData.artwork || ""

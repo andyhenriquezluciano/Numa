@@ -158,6 +158,7 @@ void AudioPipeline::rebuildSink() {
   if (m_sink)
     m_sink->stop();
   m_pending.clear();
+  m_sinkRemainder.clear();
   // A null device makes Qt pick the system default.
   m_sink = std::make_unique<QAudioSink>(m_device, m_format);
   if (m_timing)
@@ -181,6 +182,7 @@ void AudioPipeline::flush() {
   forgetOutgoing();
   m_clockCorrectionUs = 0;
   m_pending.clear();
+  m_sinkRemainder.clear();
   m_primed = false;
   m_partyPhase = 0.0;
   if (m_sink) {
@@ -308,22 +310,22 @@ void AudioPipeline::processBuffer(const QMediaPlayer *source, const QAudioBuffer
   if (!engine)
     return;
   ensureSink();
-  QByteArray bytes(reinterpret_cast<const char *>(buffer.constData<float>()),
-                   buffer.byteCount());
-  auto *samples = reinterpret_cast<float *>(bytes.data());
+  // The input must remain pristine for alignment. Process the appended range
+  // in place instead of copying a temporary PCM block into the queue.
+  auto &queue = !m_crossfadeActive ? m_pending
+                : outgoing ? m_crossfadeOutgoingPending : m_crossfadeIncomingPending;
+  const qsizetype offset = queue.size();
+  queue.append(buffer.constData<char>(), buffer.frameCount() * kFrameBytes);
+  auto *samples = reinterpret_cast<float *>(queue.data() + offset);
   if (!numa_audio_engine_process(engine, samples,
-                                    static_cast<size_t>(buffer.frameCount())))
+                                 static_cast<size_t>(buffer.frameCount()))) {
+    queue.truncate(offset);
     return;
-  if (m_crossfadeActive) {
-    if (outgoing)
-      m_crossfadeOutgoingPending.append(bytes);
-    else
-      m_crossfadeIncomingPending.append(bytes);
-    mixCrossfadePending();
-  } else {
-    m_pending.append(bytes);
-    rememberOutgoing(buffer);
   }
+  if (m_crossfadeActive)
+    mixCrossfadePending();
+  else
+    rememberOutgoing(buffer);
   const qsizetype maximumQueued = m_format.bytesForFrames(kMaxPendingFrames);
   if (m_pending.size() > maximumQueued) {
     m_pending.remove(0, m_pending.size() - maximumQueued);
@@ -342,10 +344,11 @@ void AudioPipeline::mixCrossfadePending() {
   if (frames <= 0)
     return;
 
-  QByteArray mixed(static_cast<qsizetype>(frames * kFrameBytes), Qt::Uninitialized);
+  const qsizetype offset = m_pending.size();
+  m_pending.resizeForOverwrite(offset + frames * kFrameBytes);
   const auto *out = reinterpret_cast<const float *>(m_crossfadeOutgoingPending.constData());
   const auto *in = reinterpret_cast<const float *>(m_crossfadeIncomingPending.constData());
-  auto *dst = reinterpret_cast<float *>(mixed.data());
+  auto *dst = reinterpret_cast<float *>(m_pending.data() + offset);
   constexpr double halfPi = 1.57079632679489661923;
   for (qint64 frame = 0; frame < frames; ++frame) {
     const double progress = std::clamp(
@@ -364,7 +367,6 @@ void AudioPipeline::mixCrossfadePending() {
   m_crossfadeOutgoingPending.remove(0, consumed);
   m_crossfadeIncomingPending.remove(0, consumed);
   m_crossfadeFramesMixed += frames;
-  m_pending.append(mixed);
   emit crossfadeProgressChanged(
       m_mixSerial, std::clamp(static_cast<double>(m_crossfadeFramesMixed) /
                                   static_cast<double>(m_crossfadeFramesTotal),
@@ -380,7 +382,8 @@ double AudioPipeline::audiblePosition() const {
   if (m_crossfadeActive || m_outgoingEndUs < 0)
     return -1.0;
   // Stalls and handoff waits leave audio queued; count it so lyrics follow the speakers.
-  double queuedFrames = m_pending.size() / double(kFrameBytes) - m_partyPhase;
+  double queuedFrames = (m_pending.size() + m_sinkRemainder.size() * m_partyRate) /
+                            double(kFrameBytes) - m_partyPhase;
   if (m_sink && m_sinkDevice)
     queuedFrames += std::max<qint64>(0, m_sink->bufferSize() - m_sink->bytesFree()) / double(kFrameBytes) * m_partyRate;
   return std::max(0.0, (m_outgoingEndUs + m_clockCorrectionUs) / 1000000.0 -
@@ -389,33 +392,53 @@ double AudioPipeline::audiblePosition() const {
 
 void AudioPipeline::flushPending() {
   recoverSink();
-  if (!m_sink || !m_sinkDevice || m_pending.isEmpty())
+  if (!m_sink || !m_sinkDevice || (m_pending.isEmpty() && m_sinkRemainder.isEmpty()))
     return;
   if (!m_primed) {
     if (m_pending.size() < kPrimeFrames * kFrameBytes)
       return;
     m_primed = true;
   }
-  while (!m_pending.isEmpty()) {
+  while (!m_pending.isEmpty() || !m_sinkRemainder.isEmpty()) {
     const qsizetype free = m_sink->bytesFree();
-    if (free <= 0)
+    if (free <= 0 || !writePending(free))
       break;
-    if (m_partyRate != 1.0 || m_partyPhase > 0.0) {
-      const auto frames = m_pending.size() / kFrameBytes;
-      const auto count = std::min<qint64>(free / kFrameBytes,
-          std::max<qint64>(0, std::ceil((frames - 1 - m_partyPhase) / m_partyRate)));
-      if (count == 0) break;
-      const auto written = m_sinkDevice->write(rateAdjusted(count)) / kFrameBytes;
-      if (written <= 0) break;
-      consumeRateAdjusted(written);
-      continue;
-    }
-    const qsizetype amount = std::min(free, m_pending.size());
-    const qint64 written = m_sinkDevice->write(m_pending.constData(), amount);
-    if (written <= 0)
-      break;
-    m_pending.remove(0, written);
   }
+}
+
+bool AudioPipeline::writePending(qsizetype free) {
+  if (!m_sinkRemainder.isEmpty()) {
+    const auto written = m_sinkDevice->write(m_sinkRemainder.constData(),
+                                             std::min(free, m_sinkRemainder.size()));
+    if (written <= 0) return false;
+    m_sinkRemainder.remove(0, written);
+    return true;
+  }
+
+  const bool resample = m_partyRate != 1.0 || m_partyPhase > 0.0;
+  QByteArray adjusted;
+  if (resample) {
+    const auto frames = m_pending.size() / kFrameBytes;
+    const auto count = std::min<qint64>(free / kFrameBytes,
+        std::max<qint64>(0, std::ceil((frames - 1 - m_partyPhase) / m_partyRate)));
+    if (count == 0) return false;
+    adjusted = rateAdjusted(count);
+  }
+  const auto &pcm = resample ? adjusted : m_pending;
+  const auto written = m_sinkDevice->write(pcm.constData(), std::min(free, pcm.size()));
+  if (written <= 0) return false;
+
+  // A short write may split a stereo frame. Finish it before the next block
+  // and always leave the DSP and the resampler on aligned float samples.
+  const auto frames = (written + kFrameBytes - 1) / kFrameBytes;
+  const auto remainder = frames * kFrameBytes - written;
+  if (remainder)
+    m_sinkRemainder.append(pcm.constData() + written, remainder);
+  if (resample)
+    consumeRateAdjusted(frames);
+  else
+    m_pending.remove(0, frames * kFrameBytes);
+  return true;
 }
 
 QByteArray AudioPipeline::rateAdjusted(qint64 frames) const {

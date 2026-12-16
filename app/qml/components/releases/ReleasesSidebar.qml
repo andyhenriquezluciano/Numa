@@ -37,12 +37,7 @@ ColumnLayout {
     signal filterEdited(string text)
 
     function focusSearch() {
-        search.forceActiveFocus();
-    }
-
-    onFilterChanged: {
-        if (search.text !== root.filter)
-            search.text = root.filter;
+        search.focusSearch();
     }
 
     spacing: 0
@@ -60,63 +55,11 @@ ColumnLayout {
         Layout.bottomMargin: 12
     }
 
-    Rectangle {
-        Layout.fillWidth: true
-        Layout.leftMargin: 20
-        Layout.rightMargin: 16
-        Layout.preferredHeight: 40
-        radius: 10
-        color: search.activeFocus ? "#1affffff" : "#10ffffff"
-        border.color: search.activeFocus ? "#c4a7e7" : "#1cffffff"
-        Behavior on color { ColorAnimation { duration: 140 } }
-        Behavior on border.color { ColorAnimation { duration: 140 } }
-
-        LucideIcon {
-            x: 13
-            anchors.verticalCenter: parent.verticalCenter
-            width: 15
-            height: 15
-            name: "search"
-            color: "#a4aaa1"
-        }
-        TextField {
-            id: search
-            anchors.fill: parent
-            leftPadding: 38
-            rightPadding: 36
-            placeholderText: qsTr("Search release notes")
-            placeholderTextColor: "#7c857f"
-            color: NumaAppearance.textColor
-            font.family: "Inter"
-            font.pixelSize: 13
-            background: Item {}
-            Accessible.name: placeholderText
-            onTextEdited: root.filterEdited(text)
-        }
-        Button {
-            id: clearButton
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.rightMargin: 5
-            width: 28
-            height: 28
-            visible: search.text.length > 0
-            hoverEnabled: true
-            Accessible.name: qsTr("Clear search")
-            onClicked: {
-                search.clear();
-                root.filterEdited("");
-                search.forceActiveFocus();
-            }
-            contentItem: LucideIcon {
-                name: "x"
-                color: "#d6d9d3"
-            }
-            background: Rectangle {
-                radius: 14
-                color: clearButton.hovered ? "#20ffffff" : "transparent"
-            }
-        }
+    SidebarSearchField {
+        id: search
+        text: root.filter
+        placeholderText: qsTr("Search release notes")
+        onEdited: value => root.filterEdited(value)
     }
 
     ListView {
@@ -136,7 +79,7 @@ ColumnLayout {
         highlightResizeDuration: 0
         highlightFollowsCurrentItem: true
         highlight: Item {
-            Rectangle {
+            RoundedSurfaceFrame {
                 anchors.fill: parent
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
@@ -145,7 +88,6 @@ ColumnLayout {
                     GradientStop { position: 0.0; color: "#33c4a7e7" }
                     GradientStop { position: 1.0; color: "#1ac4a7e7" }
                 }
-                border.color: "#38c4a7e7"
             }
         }
         ScrollBar.vertical: ThemedScrollBar { policy: ScrollBar.AsNeeded }

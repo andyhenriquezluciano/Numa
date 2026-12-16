@@ -77,7 +77,7 @@ ColumnLayout {
     }
 
     function focusSearch() {
-        search.forceActiveFocus();
+        search.focusSearch();
     }
 
     function answerKey(answer) {
@@ -117,71 +117,19 @@ ColumnLayout {
         Layout.bottomMargin: 12
     }
 
-    Rectangle {
-        Layout.fillWidth: true
-        Layout.leftMargin: 20
-        Layout.rightMargin: 16
-        Layout.preferredHeight: 40
-        radius: 10
-        color: search.activeFocus ? "#1affffff" : "#10ffffff"
-        border.color: search.activeFocus ? "#c4a7e7" : "#1cffffff"
-        Behavior on color { ColorAnimation { duration: 140 } }
-        Behavior on border.color { ColorAnimation { duration: 140 } }
-
-        LucideIcon {
-            x: 13
-            anchors.verticalCenter: parent.verticalCenter
-            width: 15
-            height: 15
-            name: "search"
-            color: "#a4aaa1"
+    SidebarSearchField {
+        id: search
+        text: root.filter
+        placeholderText: root.askable ? qsTr("Search or ask a question") : qsTr("Search the docs")
+        onEdited: value => {
+            root.openWhenReady = false;
+            root.filterEdited(value);
         }
-        TextField {
-            id: search
-            anchors.fill: parent
-            leftPadding: 38
-            rightPadding: 36
-            placeholderText: root.askable ? qsTr("Search or ask a question") : qsTr("Search the docs")
-            placeholderTextColor: "#7c857f"
-            color: NumaAppearance.textColor
-            font.family: "Inter"
-            font.pixelSize: 13
-            background: Item {}
-            Accessible.name: placeholderText
-            onTextEdited: {
-                root.openWhenReady = false;
-                root.filterEdited(text);
-            }
-            onAccepted: {
-                if (root.asking)
-                    root.openWhenReady = true;
-                else
-                    root.openFirst();
-            }
-        }
-        Button {
-            id: clearButton
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.rightMargin: 5
-            width: 28
-            height: 28
-            visible: search.text.length > 0
-            hoverEnabled: true
-            Accessible.name: qsTr("Clear search")
-            onClicked: {
-                search.clear();
-                root.filterEdited("");
-                search.forceActiveFocus();
-            }
-            contentItem: LucideIcon {
-                name: "x"
-                color: "#d6d9d3"
-            }
-            background: Rectangle {
-                radius: 14
-                color: clearButton.hovered ? "#20ffffff" : "transparent"
-            }
+        onAccepted: {
+            if (root.asking)
+                root.openWhenReady = true;
+            else
+                root.openFirst();
         }
     }
 
@@ -206,9 +154,9 @@ ColumnLayout {
             width: parent.width * 0.3
             height: parent.height
             radius: 1
-            color: "#c4a7e7"
+            color: NumaAppearance.accentColor
             NumberAnimation on x {
-                running: root.asking
+                running: root.asking && root.visible
                 from: -sweep.width
                 to: sweep.parent.width
                 duration: 900
@@ -236,7 +184,7 @@ ColumnLayout {
         highlightFollowsCurrentItem: true
         // One pill that glides between pages, same as the settings nav. Zamboni not included.
         highlight: Item {
-            Rectangle {
+            RoundedSurfaceFrame {
                 anchors.fill: parent
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
@@ -245,7 +193,6 @@ ColumnLayout {
                     GradientStop { position: 0.0; color: "#33c4a7e7" }
                     GradientStop { position: 1.0; color: "#1ac4a7e7" }
                 }
-                border.color: "#38c4a7e7"
             }
         }
         ScrollBar.vertical: ThemedScrollBar { policy: ScrollBar.AsNeeded }

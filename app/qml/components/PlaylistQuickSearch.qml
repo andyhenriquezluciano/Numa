@@ -28,7 +28,6 @@ import "home"
 Popup {
     id: root
 
-    required property Item backdrop
     property var tracks: []
     property var detail: ({})
     property string playlistTitle: detail.title || ""
@@ -36,6 +35,7 @@ Popup {
     property var matches: []
     property int activeIndex: 0
     property int focusedTrackIndex: -1
+    property bool showKeyboardHighlight: true
     property var searchIndex: null
     readonly property string fallbackArtist: detail.author || detail.subtitle || ""
 
@@ -95,7 +95,12 @@ Popup {
     }
 
     background: PopupBloomSurface {
+        id: searchSurface
         radius: 14
+        backdrop: searchSurface.Window.window?.searchBackdrop ?? null
+        refractionEnabled: false
+        neutralTintColor: searchSurface.Window.window?.searchTintColor ?? NumaAppearance.baseColor
+        tintOpacity: backdrop ? 0.68 : 0.96
     }
 
     function normalizeText(value) {
@@ -218,6 +223,7 @@ Popup {
         if (root.activeIndex >= root.matches.length) {
             root.activeIndex = Math.max(0, root.matches.length - 1);
         }
+        root.showKeyboardHighlight = true;
         notifyMatchFocus();
     }
 
@@ -234,6 +240,7 @@ Popup {
     function moveActiveIndex(offset) {
         if (!root.matches.length)
             return;
+        root.showKeyboardHighlight = true;
         root.activeIndex = (root.activeIndex + offset + root.matches.length) % root.matches.length;
         resultsList.positionViewAtIndex(root.activeIndex, ListView.Contain);
         notifyMatchFocus();
@@ -282,15 +289,15 @@ Popup {
                 Layout.preferredWidth: 18
                 Layout.preferredHeight: 18
                 name: "search"
-                color: "#9ca7a0"
+                color: NumaAppearance.mutedColor
             }
 
             TextField {
                 id: searchInput
                 Layout.fillWidth: true
                 placeholderText: root.playlistTitle ? qsTr("Find in %1…").arg(root.playlistTitle) : qsTr("Find in playlist…")
-                placeholderTextColor: "#6a7770"
-                color: "#f2f5f2"
+                placeholderTextColor: NumaAppearance.mutedColor
+                color: NumaAppearance.textColor
                 font.family: "Inter"
                 font.pixelSize: 14
                 background: Item {}
@@ -329,7 +336,7 @@ Popup {
                     const count = root.matches.length;
                     return count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(count);
                 }
-                color: "#748078"
+                color: NumaAppearance.mutedColor
                 font.family: "Inter"
                 font.pixelSize: 11
             }
@@ -346,30 +353,31 @@ Popup {
                     searchInput.forceActiveFocus();
                 }
                 background: Rectangle {
-                    radius: 13
-                    color: clearBtn.hovered ? "#22ffffff" : "transparent"
+                    radius: 8
+                    antialiasing: true
+                    color: !clearBtn.hovered ? "transparent"
+                        : NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#16ffffff"
                 }
                 contentItem: Text {
                     text: "×"
-                    color: "#a4aca6"
+                    color: NumaAppearance.mutedColor
                     font.pixelSize: 18
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
             }
 
-            Rectangle {
+            RoundedSurfaceFrame {
                 Layout.preferredHeight: 20
                 Layout.preferredWidth: escText.implicitWidth + 10
                 radius: 4
-                color: "#18ffffff"
-                border.color: "#20ffffff"
+                fillColor: "#18ffffff"
 
                 Text {
                     id: escText
                     anchors.centerIn: parent
                     text: "ESC"
-                    color: "#828e86"
+                    color: NumaAppearance.textColor
                     font.family: "Inter"
                     font.pixelSize: 9
                     font.weight: Font.DemiBold
@@ -383,16 +391,12 @@ Popup {
             }
         }
 
-        // Subtly separates search bar from results
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: "#14ffffff"
-        }
-
         // Results List
         ListView {
             id: resultsList
+            objectName: "playlistQuickSearchResults"
+            readonly property real rowWidth: Math.max(0,
+                width - (contentHeight > height ? resultsScrollBar.width + 6 : 0))
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(320, contentHeight)
             Layout.margins: 6
@@ -402,12 +406,16 @@ Popup {
             model: root.matches
 
             ScrollBar.vertical: ThemedScrollBar {
+                id: resultsScrollBar
+                objectName: "playlistQuickSearchScrollBar"
                 width: 4; padding: 0
                 policy: ScrollBar.AsNeeded
             }
 
             delegate: PlaylistQuickSearchRow {
                 controller: root
+                artworkViewport: resultsList
+                width: resultsList.rowWidth
             }
 
             FlickableWheel {
@@ -443,13 +451,6 @@ Popup {
             }
         }
 
-        // Footer Hint Bar
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: "#12ffffff"
-        }
-
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 26
@@ -458,7 +459,7 @@ Popup {
 
             Text {
                 text: qsTr("↑↓ Navigate   ↵ Play   Esc Close")
-                color: "#556059"
+                color: NumaAppearance.textColor
                 font.family: "Inter"
                 font.pixelSize: 10
             }
@@ -467,7 +468,7 @@ Popup {
 
             Text {
                 text: qsTr("Quick Search")
-                color: "#4a544d"
+                color: NumaAppearance.mutedColor
                 font.family: "Inter"
                 font.pixelSize: 10
                 font.weight: Font.DemiBold

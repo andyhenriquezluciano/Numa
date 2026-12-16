@@ -20,11 +20,19 @@ function fixture(overrides = {}) {
         NumaMusicVideo: { presentedPosition: () => 10 },
         MediaPlayer: { NoMedia: 0, LoadingMedia: 1, InvalidMedia: 2,
             BufferingMedia: 3, StalledMedia: 5, PlayingState: 1 },
-        initialPictureSeek: false, lastSeekAt: 0,
+        powerSaving: false, initialPictureSeek: false, lastSeekAt: 0,
         pictureResume: { running: false, restart() { this.running = true; } },
     };
     return { video, context, sync: () => runInNewContext(`${sync}; syncVideo();`, context) };
 }
+
+test('power saving suspends periodic video clock synchronization', () => {
+    assert.match(qml, /interval: 250\s+repeat: true\s+running: NumaMusicVideo.status === "ready" && !root.powerSaving/);
+    const f = fixture({ position: 8000 });
+    f.context.powerSaving = true;
+    f.sync();
+    assert.equal(f.video.position, 8000);
+});
 
 test('uses the presented frame, not a decoder position ahead of the picture', () => {
     const f = fixture({ position: 11000 });

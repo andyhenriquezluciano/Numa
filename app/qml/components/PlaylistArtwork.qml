@@ -32,9 +32,17 @@ Rectangle {
         : (dawn ? "#b4637a" : "#eb6f92")
         : kind === "local" ? "#35c8ed" : "#f54fa1"
 
+    // The SVG template contains only ASCII markup and hexadecimal colors.
+    function svgBytes(svg) {
+        const bytes = new Uint8Array(svg.length);
+        for (let i = 0; i < svg.length; ++i)
+            bytes[i] = svg.charCodeAt(i);
+        return bytes.buffer;
+    }
+
     // The immersive background also needs an image for covers drawn by QML.
     readonly property string backgroundArtwork: generated
-        ? "data:image/svg+xml;base64," + Qt.btoa('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><defs><linearGradient id="cover" x1="0" y1="0" x2="0" y2="1"><stop stop-color="' + coverColor + '"/><stop offset="1" stop-color="' + gradientEnd + '"/></linearGradient></defs><rect width="512" height="512" fill="url(#cover)"/></svg>')
+        ? "data:image/svg+xml;base64," + Qt.btoa(svgBytes('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><defs><linearGradient id="cover" x1="0" y1="0" x2="0" y2="1"><stop stop-color="' + coverColor + '"/><stop offset="1" stop-color="' + gradientEnd + '"/></linearGradient></defs><rect width="512" height="512" fill="url(#cover)"/></svg>'))
         : customArtwork || artwork
 
     radius: 12
@@ -57,9 +65,11 @@ Rectangle {
         visible: root.generated
     }
     property Item artworkViewport: null
+    property bool showLoadingSkeleton: false
 
     RoundedArtwork {
         loadViewport: root.artworkViewport
+        showLoadingSkeleton: root.showLoadingSkeleton
         anchors.fill: parent
         radius: root.radius
         bottomRadius: root.bottomRadius

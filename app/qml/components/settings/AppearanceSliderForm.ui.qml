@@ -79,7 +79,8 @@ ColumnLayout {
                     width: slider.visualPosition * parent.width
                     height: parent.height
                     radius: parent.radius
-                    color: root.enabled ? NumaAppearance.accentColor : "#69756b"
+                    color: !root.enabled ? "#69756b" : NumaAppearance.rosePine ? NumaAppearance.accentColor
+                        : (root.Window.window?.playbackAccentColor ?? NumaAppearance.accentColor)
                 }
                 Rectangle {
                     anchors.fill: parent

@@ -68,7 +68,7 @@ Item {
     property real fallbackRotation: 0
     RotationAnimation on fallbackRotation {
         running: backdrop.fallbackActive && backdrop.visible && backdrop.playing
-                 && !NumaAppearance.performanceMode
+                 && !NumaAppearance.performanceMode && !NumaWindowState.fullscreenSavings
         from: 0
         to: 360
         duration: 180000

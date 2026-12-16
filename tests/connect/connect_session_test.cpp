@@ -57,7 +57,15 @@ Json connectAndWait(TestDevice &controller, TestDevice &target) {
     return Json();
   const auto from = controller.mark();
   controller.node().connectTo(target.id());
-  return controller.waitEvent([](const Json &e) { return isSession(e, "controller", "CONNECTED"); }, 15000, from);
+  const auto result = controller.waitEvent([](const Json &e) {
+    const auto kind = e.value("event", "");
+    return isSession(e, "controller", "CONNECTED") || kind == "session_ended" || kind == "error";
+  }, 15000, from);
+  if (isSession(result, "controller", "CONNECTED"))
+    return result;
+  qWarning().noquote() << "Connect" << QString::fromStdString(controller.id()) << "to"
+                       << QString::fromStdString(target.id()) << QString::fromStdString(result.dump());
+  return Json::object();
 }
 
 double positionOf(const Json &snapshot) { return snapshot.is_object() ? snapshot.value("position", 0.0) : 0.0; }
@@ -75,6 +83,14 @@ class ConnectSessionTest : public QObject {
   Q_OBJECT
 
 private slots:
+  void localTestNodesAdvertiseDistinctPorts() {
+    FakeHub hub;
+    TestDevice pc(hub, "pc", "windows");
+    TestDevice phone(hub, "phone", "android");
+    QTRY_VERIFY_WITH_TIMEOUT(hub.lanPortOf("pc") > 0 && hub.lanPortOf("phone") > 0, 5000);
+    QVERIFY(hub.lanPortOf("pc") != hub.lanPortOf("phone"));
+  }
+
   void phoneTakesOverIdleDesktop() {
     FakeHub hub;
     TestDevice pc(hub, "pc", "linux");

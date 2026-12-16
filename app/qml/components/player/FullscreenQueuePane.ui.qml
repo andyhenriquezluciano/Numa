@@ -161,7 +161,9 @@ ColumnLayout {
         move: Transition { NumberAnimation { properties: "x,y"; duration: 220; easing.type: Easing.OutCubic } }
         displaced: Transition { NumberAnimation { properties: "x,y"; duration: 220; easing.type: Easing.OutCubic } }
         interactive: pane.dragIndex < 0
-        cacheBuffer: pane.dragIndex >= 0 ? contentHeight : 320
+        // The model has at most three section headers. contentHeight changes
+        // as the cache creates delegates and would feed back into cacheBuffer.
+        cacheBuffer: pane.dragIndex >= 0 ? pane.rowItems.length * (62 + spacing) + 3 * 26 : 320
         boundsBehavior: Flickable.StopAtBounds
 
         ScrollBar.vertical: ThemedScrollBar {

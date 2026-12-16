@@ -19,6 +19,7 @@
 
 import QtQuick
 import QtMultimedia
+import Numa
 
 // Because static album covers are so 2010. If the artwork isn't gently undulating,
 // are you even truly experiencing the sonic landscape?
@@ -29,7 +30,7 @@ Item {
     property real radius: 0
     property real bottomRadius: radius
     property bool playing: true
-    readonly property bool effectsPlaying: playing
+    readonly property bool effectsPlaying: playing && visible && !NumaWindowState.idle
     property int fillMode: VideoOutput.PreserveAspectCrop
 
     readonly property bool hasVideo: Boolean(source && source.toString().length > 0)
@@ -82,15 +83,6 @@ Item {
 
     Connections {
         target: root
-
-        function onPlayingChanged() {
-            if (root.playableSource.length === 0) return;
-            if (root.effectsPlaying) {
-                player.play();
-            } else {
-                player.pause();
-            }
-        }
 
         function onEffectsPlayingChanged() {
             if (root.playableSource.length === 0) return;

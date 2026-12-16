@@ -64,9 +64,7 @@ ComboBox {
         RoundedSurfaceFrame {
             anchors.fill: parent
             radius: 10
-            softGlow: false
             showBorder: true
-            border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#30ffffff"
             fillColor: "transparent"
         }
     }

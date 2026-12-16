@@ -48,8 +48,9 @@ test('contextual removal targets the selected row, not the currently playing son
 test('sidebar sorts local playlists first and saved episodes last', () => {
     const source = read('app/qml/components/home/NavigationSidebar.qml');
     const rankFunction = source.match(/function playlistRank\(playlist\) \{[\s\S]*?\n    \}/)[0];
-    const rank = playlist => runInNewContext(`${rankFunction}; playlistRank(playlist)`, {
-        playlist, playlistIdentity: p => p.id,
+    const identity = source.match(/function playlistIdentity\(playlist\) \{[\s\S]*?\n    \}/)[0];
+    const rank = playlist => runInNewContext(`${identity}; ${rankFunction}; playlistRank(playlist)`, {
+        playlist,
     });
     const entries = [{ id: 'SE' }, { id: 'PLone' }, { id: 'local-playlist:1' }, { id: 'LM' }, { id: 'PLtwo' }];
     entries.sort((a, b) => rank(a) - rank(b));
@@ -82,26 +83,60 @@ test('only a local custom cover replaces its full-view gradient', () => {
     for (const [isLocal, hasCustomCover, expected] of [
         [true, false, true], [true, true, false], [false, false, true],
     ]) {
-        assert.equal(runInNewContext(expression, { root: {
-            isLocal, isLikedPlaylist: false, detail: { playlistId: 'PLcustom', title: 'Prueba', hasCustomCover },
+        const artwork = 'https://example.test/cover.jpg';
+        assert.equal(runInNewContext(expression, { artwork, root: {
+            isLocal, isLikedPlaylist: false, highResolutionArtwork: url => url,
+            detail: { playlistId: 'PLcustom', title: 'Prueba', hasCustomCover, thumbnail: artwork },
         } }), expected);
     }
     const sidebar = read('app/qml/components/home/NavigationSidebar.qml');
-    assert.match(sidebar, /source: shortcut.isLiked \|\| root.playlistRank\(shortcut.modelData\) === 3 \? shortcut.artworkUrl : ""/);
+    assert.match(sidebar, /PlaylistArtwork \{[^}]*media: shortcut.modelData[^}]*artwork: shortcut.artworkUrl[^}]*customArtwork: shortcut.artworkOverride/);
 });
 
-test('home cards use playlist icons without changing system or recommended artwork', () => {
+test('home cards instantiate one cover renderer and preserve custom and recommended covers', () => {
     const card = read('app/qml/components/home/MediaCard.qml');
-    const identity = card.match(/function playlistIdentity\(item\) \{[\s\S]*?\n    \}/)[0];
-    const expression = card.match(/readonly property bool playlistBadge: ([\s\S]*?)\n\n/)[1];
-    for (const [id, title, localPlaylist, expected] of [
-        ['PLowned', 'Prueba', false, true], ['local-playlist:1', 'Hola', true, true],
-        ['LM', 'Liked Music', false, false], ['SE', 'Episodes for Later', false, false],
-        ['PLrecommendation', 'Mix', false, false],
+    assert.match(card, /sourceComponent: root.playlistBadge \? playlistArtwork : standardArtwork/);
+    const cover = read('app/qml/components/PlaylistArtwork.qml');
+    const expression = cover.match(/readonly property bool generated: ([\s\S]*?)\n    readonly property/)[1];
+    for (const [kind, media, artwork, customArtwork, expected] of [
+        ['local', {}, 'cover', '', true],
+        ['local', { hasCustomCover: true }, 'cover', '', false],
+        ['local', { hasAutomaticCover: true }, 'cover', '', false],
+        ['liked', {}, 'cover', '', true],
+        ['liked', {}, 'cover', 'custom', false],
+        ['episodes', {}, 'cover', '', true],
+        ['playlist', {}, 'cover', '', false],
+        ['playlist', {}, '', '', true],
     ]) {
-        assert.equal(runInNewContext(`${identity}; ${expression}`, {
-            media: { id, title, type: 'playlist' }, presentation: 'playlist', localPlaylist,
-            NumaHome: { playlists: [{ browseId: 'VLPLowned' }, { id: 'LM' }, { id: 'SE' }] },
-        }), expected);
+        assert.equal(runInNewContext(expression, { kind, media, artwork, customArtwork, fallbackGenerated: false }), expected);
     }
+});
+
+test('sidebar keeps the first visible copy and only falls back to titles for missing IDs', () => {
+    const source = read('app/qml/components/home/NavigationSidebar.qml');
+    const functions = source.match(/^    function (visiblePlaylists|playlistIdentity|samePlaylist)\(.*?\) \{[\s\S]*?^    \}/gm).join('\n');
+    const cloud = [
+        { id: 'local-playlist:removed', source: 'local' },
+        { id: 'offline-playlist:VLone', title: 'Remote' },
+        { id: 'FEmusic_liked_videos' },
+        { id: 'more', title: 'Anonymous' },
+        { browsePayload: { browseId: 'VLthree' } },
+    ];
+    const local = { id: 'local-playlist:present', source: 'local' };
+    const items = [local, { id: 'one', title: 'Same' }, { id: 'two', title: 'Same' },
+        { title: 'Same' }, { title: 'Anonymous' }, { id: 'VLLM' }, {}];
+    const result = runInNewContext(functions + '\nconst root = { playlistIdentity, samePlaylist }; visiblePlaylists(items)', {
+        items, NumaLocal: { playlists: [] }, NumaSync: { revision: 1, section: () => cloud, visiblePlaylists: rows => rows },
+    });
+    assert.deepEqual(Array.from(result), [local, items[1], items[2], items[4], items[5], cloud[4]]);
+});
+
+test('both libraries sort a copy by duration or artist and preserve tie order', () => {
+    const source = read('app/qml/views/library/LibraryTracks.js').replace('.pragma library', '');
+    const sorted = runInNewContext(source + '\nsortedTracks');
+    const tracks = [{ artist: 'Z', durationSeconds: 3 }, { artists: ['A'], durationSeconds: 10 }, { artist: 'B' }];
+    assert.deepEqual(Array.from(sorted(tracks, 'duration', true)), [tracks[1], tracks[0], tracks[2]]);
+    assert.deepEqual(Array.from(sorted(tracks, 'artist', false)), [tracks[1], tracks[2], tracks[0]]);
+    assert.deepEqual(Array.from(sorted(tracks, 'title', false)), tracks);
+    assert.equal(tracks[0].artist, 'Z');
 });

@@ -15,14 +15,25 @@
 QString CloudLibrary::artworkFor(const QString &id, const QString &fallback, bool includeDefault) const {
     const auto local = m_data.value("local").toObject();
     const auto styles = local.value("coverStyles").toObject();
-    const auto legacyKey = cloud::playlistId(id) == "FEmusic_liked_videos"
-        ? QString::fromLatin1(QCryptographicHash::hash(QByteArray("LM"), QCryptographicHash::Sha256).toHex()) : coverKey(id);
-    const auto style = styles.value(coverKey(id)).toObject(styles.value(legacyKey).toObject());
+    const auto key = cloud::playlistId(id);
+    QJsonObject style;
+    if (!styles.isEmpty()) {
+        const auto current = styles.value(coverKey(id));
+        if (!current.isObject() && key == "FEmusic_liked_videos") {
+            static const auto legacyKey = QString::fromLatin1(QCryptographicHash::hash(QByteArray("LM"), QCryptographicHash::Sha256).toHex());
+            style = styles.value(legacyKey).toObject();
+        } else {
+            style = current.toObject();
+        }
+    }
     if (style.value("kind") == "custom") {
         const auto digest = style.value("asset").toString();
-        if (digest.size() == 64 && !digest.contains(QRegularExpression("[^a-f0-9]")) && QFile::exists(assetPath(digest))) return QUrl::fromLocalFile(assetPath(digest)).toString();
+        static const QRegularExpression invalidDigest("[^a-f0-9]");
+        if (digest.size() == 64 && !digest.contains(invalidDigest)) {
+            const auto path = assetPath(digest);
+            if (QFile::exists(path)) return QUrl::fromLocalFile(path).toString();
+        }
     }
-    const auto key = cloud::playlistId(id);
     const auto automatic = local.value("automaticCovers").toObject();
     if (automatic.value("mode:" + key).toBool()) {
         const auto deviceArt = m_data.value("deviceAutomaticArtwork").toObject().value(key).toString();

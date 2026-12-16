@@ -54,6 +54,8 @@ class DownloadManager final : public QObject {
   // Average progress of the pending songs, 0 to 1.
   Q_PROPERTY(double progress READ progress NOTIFY activityChanged)
   Q_PROPERTY(QString currentTitle READ currentTitle NOTIFY activityChanged)
+  Q_PROPERTY(QVariantList pendingTracks READ pendingTracks NOTIFY activityChanged)
+  Q_PROPERTY(bool paused READ paused NOTIFY activityChanged)
 
 public:
   // Everything but the provider is optional; without a provider downloads fail fast.
@@ -79,6 +81,8 @@ public:
   [[nodiscard]] int failedCount() const;
   [[nodiscard]] double progress() const;
   [[nodiscard]] QString currentTitle() const;
+  [[nodiscard]] QVariantList pendingTracks() const;
+  [[nodiscard]] bool paused() const { return m_paused; }
   [[nodiscard]] const offline::OfflineStore &store() const { return m_store; }
 
   Q_INVOKABLE bool isDownloaded(const QString &id) const { return m_store.tracks.contains(id); }
@@ -91,6 +95,8 @@ public:
   // Deletes the songs of one collection and the collection itself.
   Q_INVOKABLE void removeAll(const QVariantList &tracks, const QString &collectionId = {});
   Q_INVOKABLE void cancel(const QString &id);
+  Q_INVOKABLE void setPaused(bool paused);
+  Q_INVOKABLE void cancelPending();
   Q_INVOKABLE void retryFailed();
   Q_INVOKABLE void clearAll();
   // { total, downloaded, pending } for the songs of a collection.
@@ -144,6 +150,7 @@ private:
   void failQueued(const QString &message);
   void complete(const QString &id);
   void abortJob(Job &job);
+  void discardJob(const QString &id);
 
   // download_manager_files.cpp: art, loops, removal and settings.
   void fetchCover(const QString &id);
@@ -181,4 +188,5 @@ private:
   quint64 m_nextArtworkRequest{0};
   int m_revision{0};
   bool m_animated{false};
+  bool m_paused{false};
 };

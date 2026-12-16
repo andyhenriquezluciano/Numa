@@ -172,12 +172,9 @@ Item {
     transform: Translate { x: (1 - root.reveal) * (root.width * 0.35 + 24) }
     Keys.onEscapePressed: root.compactMode ? root.compactExitRequested() : root.closeRequested()
 
-    Connections {
-        target: NumaPlayback
-        function onQueueChanged() {
-            root.dragIndex = -1;
-            root.dropIndex = -1;
-        }
+    onQueueChanged: {
+        dragIndex = -1;
+        dropIndex = -1;
     }
 
     // Auto-scroll when dragging tracks close to the list boundaries
@@ -216,10 +213,8 @@ Item {
     RoundedSurfaceFrame {
         anchors.fill: parent
         radius: root.radius
-        softGlow: false
         showBorder: true
-        border.width: NumaAppearance.borderWidth
-        border.color: NumaAppearance.borderColor
+        outlineWidth: NumaAppearance.borderWidth
         fillColor: NumaAppearance.rosePine ? NumaAppearance.surfaceColor : root.tint(root.inkColor, root.compactMode ? 0.34 : 0.6)
         visible: !root.compactDetailsOpen
     }
@@ -273,7 +268,7 @@ Item {
                     text: root.lyricsMode
                           ? (NumaLyrics.status === "ready"
                              ? (NumaLyrics.mode === "synced" ? qsTr("Synced to the music") : qsTr("Not time-synced"))
-                             : NumaLyrics.status === "loading" ? qsTr("Looking around…") : qsTr("Nothing to sing along to"))
+                             : NumaLyrics.status === "loading" ? "" : qsTr("Nothing to sing along to"))
                           : root.queue.length === 0 ? qsTr("Nothing lined up")
                           : root.queueSeconds > 0
                           ? qsTr("%n song(s) · %1", "", root.queue.length).arg(root.lengthLabel(root.queueSeconds))
@@ -404,7 +399,8 @@ Item {
                     Layout.leftMargin: -6
                     Layout.rightMargin: -6
                     clip: true
-                    cacheBuffer: root.dragIndex >= 0 ? contentHeight : 320
+                    // Keep the dragged item alive without binding the cache to its own layout.
+                    cacheBuffer: root.dragIndex >= 0 ? root.rows.length * (56 + spacing) + 3 * 26 : 320
                     interactive: root.dragIndex < 0
                     spacing: 2
                     model: queueModel

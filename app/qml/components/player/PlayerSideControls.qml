@@ -222,7 +222,9 @@ RowLayout {
 
         background: Rectangle {
             radius: 10
-            color: NumaAppearance.rosePine ? (bar.queueOpen || queueButton.hovered ? NumaAppearance.highlightColor : "transparent") : bar.queueOpen ? (queueButton.hovered ? "#3dffffff" : "#2effffff") : queueButton.hovered ? "#1fffffff" : "transparent"
+            color: NumaAppearance.rosePine ? (bar.queueOpen || queueButton.hovered ? NumaAppearance.highlightColor : "transparent")
+                : bar.queueOpen ? bar.tint(bar.accentColor, queueButton.hovered || queueButton.down ? 0.30 : 0.20)
+                : queueButton.hovered ? "#1fffffff" : "transparent"
             border.width: 1
             border.color: queueButton.activeFocus ? bar.primaryText : "transparent"
         }

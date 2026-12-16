@@ -125,8 +125,8 @@ Row {
         windowAction: "maximize"
         text: root.fullscreen ? qsTr("Exit full screen") : root.maximized ? qsTr("Restore") : qsTr("Maximize")
         onClicked: {
-            if (root.fullscreen && "requestFullscreenVisibility" in root.targetWindow)
-                root.targetWindow.requestFullscreenVisibility(Window.Maximized);
+            if (root.fullscreen && "toggleNativeFullscreen" in root.targetWindow)
+                root.targetWindow.toggleNativeFullscreen();
             else if (root.maximized)
                 root.targetWindow.showNormal();
             else

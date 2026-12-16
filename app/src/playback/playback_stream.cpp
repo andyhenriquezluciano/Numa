@@ -45,12 +45,27 @@ void PlaybackController::receiveStream(quint64 id, const QJsonValue &result) {
   if (m_albumRequest && id == m_albumRequest) {
     m_albumRequest = 0;
     const QVariantMap found = result.toObject().toVariantMap();
-    const QString albumId = found.value(QStringLiteral("albumId")).toString();
-    if (albumId.isEmpty() || !m_track.value(QStringLiteral("albumId")).toString().isEmpty() ||
-        found.value(QStringLiteral("id")) != m_track.value(QStringLiteral("id")))
+    if (found.value(QStringLiteral("id")) != m_track.value(QStringLiteral("id")))
       return;
-    m_track.insert(QStringLiteral("albumId"), albumId);
-    m_track.insert(QStringLiteral("album"), found.value(QStringLiteral("album")));
+    bool changed = false;
+    const QString albumId = found.value(QStringLiteral("albumId")).toString();
+    if (!albumId.isEmpty() && m_track.value(QStringLiteral("albumId")).toString().isEmpty()) {
+      m_track.insert(QStringLiteral("albumId"), albumId);
+      m_track.insert(QStringLiteral("album"), found.value(QStringLiteral("album")));
+      changed = true;
+    }
+    const QString thumbnail = found.value(QStringLiteral("thumbnail")).toString();
+    const QString currentThumbnail = m_track.value(QStringLiteral("thumbnail")).toString();
+    if (!thumbnail.isEmpty() && thumbnail != currentThumbnail) {
+      const QString key = currentThumbnail.isEmpty()
+          ? QStringLiteral("thumbnail") : QStringLiteral("recoveredThumbnail");
+      if (m_track.value(key).toString() != thumbnail) {
+        m_track.insert(key, thumbnail);
+        changed = true;
+      }
+    }
+    if (!changed)
+      return;
     emit stateChanged();
     updateSystemMedia();
     savePlaybackState();

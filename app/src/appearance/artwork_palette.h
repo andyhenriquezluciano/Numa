@@ -27,6 +27,7 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 #include <functional>
+#include <optional>
 
 class QNetworkReply;
 
@@ -49,6 +50,11 @@ signals:
   void paletteChanged();
 
 private:
+  struct SampleRequest {
+    std::function<QByteArray()> readArtwork;
+    quint64 generation;
+  };
+
   void sample(std::function<QByteArray()> readArtwork, quint64 generation);
   void loadRemote();
   void publish(const QVariantMap &palette, bool ready);
@@ -59,6 +65,8 @@ private:
   QTimer m_loadDelay;
   QUrl m_source;
   QVariantMap m_palette;
+  std::optional<SampleRequest> m_pendingSample;
+  bool m_sampling{false};
   bool m_ready{false};
   quint64 m_generation{0};
 };

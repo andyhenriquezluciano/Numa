@@ -49,11 +49,11 @@ AbstractButton {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }
-    background: Rectangle {
+    background: RoundedSurfaceFrame {
         radius: 10
-        color: seg.selected ? (NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#2cffffff") : seg.hovered ? "#12ffffff" : "transparent"
-        border.color: NumaAppearance.rosePine && (seg.selected || seg.visualFocus) ? NumaAppearance.borderColor : seg.visualFocus ? NumaAppearance.accentColor : seg.selected ? "#1cffffff" : "transparent"
-        border.width: NumaAppearance.controlBorderWidth
-        Behavior on color { ColorAnimation { duration: 120 } }
+        fillColor: seg.selected ? (NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#2cffffff") : seg.hovered ? "#12ffffff" : "transparent"
+        showBorder: seg.selected || seg.visualFocus
+        border.color: seg.visualFocus ? NumaAppearance.accentColor : outlineColor
+        Behavior on fillColor { ColorAnimation { duration: 120 } }
     }
 }

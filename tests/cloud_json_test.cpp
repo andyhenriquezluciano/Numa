@@ -97,6 +97,17 @@ private slots:
         QCOMPARE(feed.first().toMap().value("items").toList(), QVariantList{song});
         QCOMPARE(cloud::visibleMedia(lists, {}, true), lists);
     }
+    void keepsFeedMetadataAndDropsEmptyShelvesWithOrWithoutHiddenIds() {
+        const QVariantMap playlist{{"kind", "playlist"}, {"browsePayload", QVariantMap{{"browseId", "VLLM"}}}};
+        const QVariantMap album{{"type", "album"}, {"id", "LM"}};
+        const QVariantMap shelf{{"title", "Saved"}, {"items", QVariantList{playlist, album}}};
+        const QVariantList sections{shelf, QVariantMap{{"items", QVariantList{}}}, shelf};
+        QCOMPARE(cloud::visibleSections(sections, {}), (QVariantList{shelf, shelf}));
+        auto filtered = shelf;
+        filtered.insert("items", QVariantList{album});
+        QCOMPARE(cloud::visibleSections(sections, QJsonArray{"offline-playlist:LM"}), (QVariantList{filtered, filtered}));
+        QCOMPARE(shelf.value("items").toList().size(), 2);
+    }
     void restoresDefaultsWithoutRestoringOtherListsOrChangingSongs() {
         const QJsonObject original{{"hiddenPlaylistIds", QJsonArray{"LM", "VLLM", "FEmusic_liked_videos", "VLSE", "offline-playlist:SE", "PLcustom"}}, {"likedTracks", QJsonArray{QJsonObject{{"id", "song"}}}}, {"playCounts", QJsonObject{{"song", 7}}}};
         const auto restored = cloud::restoreDefaultPlaylists(original);
@@ -138,6 +149,16 @@ private slots:
         QCOMPARE(result.value("playCounts").toObject().value("song").toInt(), 5);
         QCOMPARE(result.value("playCounts").toObject().value("new").toInt(), 1);
         QCOMPARE(result.value("listeningTotalMs").toInteger(), 94000);
+    }
+    void mergesListeningDaysWithoutReorderingTheAcknowledgedHistory() {
+        const auto day = [](const QString &id, int listens, int heard) {
+            return QJsonObject{{"date", "2026-12-15"}, {"trackId", id}, {"listens", listens}, {"heardMs", heard}};
+        };
+        const QJsonArray saved{day("z", 1, 15000), day("b", 4, 45000), day("z", 2, 25000)};
+        const QJsonArray pending{day("y", 1, 15000), day("z", 1, 18000), day("a", 1, 15500), day("y", 0, 1000)};
+        const auto result = cloud::addPending({{"listeningDays", saved}}, {{"days", pending}});
+        const QJsonArray expected{day("z", 3, 43000), day("b", 4, 45000), day("a", 1, 15500), day("y", 1, 16000)};
+        QCOMPARE(result.value("listeningDays").toArray(), expected);
     }
     void restoresAndroidArtistAndSong() {
         const auto artist = cloud::toDesktop({{"id", "artist"}, {"name", "Artist"}, {"artworkUrl", "https://example.com/artist.jpg"}}, "artist");

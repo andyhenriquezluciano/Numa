@@ -199,13 +199,12 @@ Item {
                                 font.pixelSize: 13
                                 font.weight: Font.Medium
                             }
-                            Rectangle {
+                            RoundedSurfaceFrame {
                                 visible: row.modelData.maintainer
                                 implicitWidth: badge.implicitWidth + 12
                                 implicitHeight: 18
                                 radius: 9
-                                color: "#22514060"
-                                border.color: "#55a28bc2"
+                                fillColor: "#22514060"
                                 Text {
                                     id: badge
                                     anchors.centerIn: parent

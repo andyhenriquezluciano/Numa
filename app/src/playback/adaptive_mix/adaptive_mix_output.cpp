@@ -54,8 +54,9 @@ bool AudioPipeline::emitAdaptiveRender(qint64 frames) {
   const qint64 held = std::clamp(m_crossfadeFramesMixed + frames -
                                      (m_crossfadeFramesTotal - kHandoffFade),
                                  qint64(0), frames);
-  m_pending.append(mixed.left((frames - held) * kFrameBytes));
-  m_handoffRender.append(mixed.mid((frames - held) * kFrameBytes));
+  const auto split = (frames - held) * kFrameBytes;
+  m_pending.append(mixed.constData(), split);
+  m_handoffRender.append(mixed.constData() + split, held * kFrameBytes);
   m_crossfadeFramesMixed += frames;
   emit crossfadeProgressChanged(m_mixSerial, static_cast<double>(m_crossfadeFramesMixed) /
                                                  m_crossfadeFramesTotal);
@@ -141,7 +142,7 @@ bool AudioPipeline::handOffAdaptiveMix() {
     }
   }
   m_crossfadeIncomingPending.append(m_handoffRender);
-  m_crossfadeIncomingPending.append(m_handoffProcessed.mid(resume * kFrameBytes));
+  m_crossfadeIncomingPending.append(QByteArrayView(m_handoffProcessed).sliced(resume * kFrameBytes));
   m_handoffRender.clear();
   return true;
 }

@@ -100,11 +100,11 @@ Item {
                     font.pixelSize: 14
                 }
             }
-            background: Rectangle {
+            background: RoundedSurfaceFrame {
                 radius: 12
-                color: root.composing ? "#22514060" : newButton.hovered ? "#14ffffff" : "transparent"
-                border.color: root.composing ? "#55a28bc2" : newButton.visualFocus ? "#d8c2f2" : "#1cffffff"
-                Behavior on color { ColorAnimation { duration: 120 } }
+                fillColor: root.composing ? "#22514060" : newButton.hovered ? "#14ffffff" : "transparent"
+                border.color: newButton.visualFocus ? "#d8c2f2" : outlineColor
+                Behavior on fillColor { ColorAnimation { duration: 120 } }
             }
         }
 

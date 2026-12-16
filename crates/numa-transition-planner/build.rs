@@ -5,6 +5,11 @@ fn main() {
     println!("cargo:rerun-if-changed={}", root.display());
     println!("cargo:rerun-if-changed=src/bridge.c");
     let mut build = cc::Build::new();
+    // The interpreter runs the same time-bounded plans in debug and release.
+    // Keep the surrounding Rust code debuggable and the JS budget unchanged.
+    if std::env::var("OPT_LEVEL").as_deref() == Ok("0") {
+        build.opt_level(2);
+    }
     build.include(root).file("src/bridge.c").define("_GNU_SOURCE", None)
         .define("QUICKJS_NG_BUILD", None).std("c11")
         .flag_if_supported("-funsigned-char").warnings(false);

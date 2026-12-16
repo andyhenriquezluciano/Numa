@@ -19,6 +19,7 @@
 
 import QtQuick
 import QtQuick.Layouts
+import ".."
 
 // Caption above one translucent panel. Rows (SettingsRow) set rowSpacing and verticalPadding to 0.
 Item {
@@ -65,15 +66,13 @@ Item {
         }
     }
 
-    Rectangle {
+    RoundedSurfaceFrame {
         id: panel
         y: heading.height
         width: parent.width
         height: body.implicitHeight + root.verticalPadding * 2
         radius: 16
-        color: NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#0affffff"
-        border.color: NumaAppearance.borderColor
-        border.width: NumaAppearance.controlBorderWidth
+        fillColor: NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#0affffff"
 
         ColumnLayout {
             id: body

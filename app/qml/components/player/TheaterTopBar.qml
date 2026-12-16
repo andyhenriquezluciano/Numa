@@ -22,6 +22,7 @@ import Numa
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import ".."
 
 // Upper theater bar: close, artist, Song/Video switch and the Up next toggle.
 RowLayout {
@@ -68,12 +69,11 @@ RowLayout {
     }
 
     // Song/Video switch; Song returns to the regular player.
-    Rectangle {
+    RoundedSurfaceFrame {
         implicitWidth: modeRow.implicitWidth + 8
         implicitHeight: 44
         radius: 22
-        color: "#0fffffff"
-        border.color: "#14ffffff"
+        fillColor: "#0fffffff"
 
         Row {
             id: modeRow

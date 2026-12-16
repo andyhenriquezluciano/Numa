@@ -31,7 +31,7 @@ constexpr auto kHeartbeat = std::chrono::milliseconds(10000);
 // Public API: hop onto the Connect loop.
 
 Node::Node(NodeHost &host, NodeConfig config) : m_loop(std::make_shared<EventLoop>()) {
-  if (config.lanPort == 0)
+  if (config.lanPort == 0 && !config.advertiseLoopback)
     config.lanPort = kPreferredLanPort;
   m_impl = std::make_shared<Impl>(host, config, m_loop);
 }

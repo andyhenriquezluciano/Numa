@@ -7,7 +7,7 @@ use crate::{
     downmix,
 };
 use earmark::{AudioBuffer, WholeTrackAnalyzer};
-use ort::{session::{Session, builder::SessionBuilder}, value::Tensor};
+use ort::{session::{Session, builder::SessionBuilder}, value::{Tensor, TensorRef}};
 
 pub struct Models {
     beat: Session,
@@ -161,7 +161,8 @@ impl Models {
                     &spec.values[band * spec.frames + start..band * spec.frames + start + used],
                 );
             }
-            let input = Tensor::from_array(([1, 2, 2049, WIDTH], mix.clone()))
+            // Inference is synchronous. Keep the same magnitudes for the ratio below.
+            let input = TensorRef::from_array_view(([1, 2, 2049, WIDTH], mix.as_slice()))
                 .map_err(|e| e.to_string())?;
             let outputs = session
                 .run(ort::inputs!["mix_magnitude"=>input])

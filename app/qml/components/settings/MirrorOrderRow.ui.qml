@@ -19,9 +19,10 @@
 
 import QtQuick
 import QtQuick.Layouts
+import ".."
 
 // One motion-artwork mirror with its position and move buttons.
-Rectangle {
+RoundedSurfaceFrame {
     id: mirrorRow
 
     property int position: 0
@@ -35,9 +36,7 @@ Rectangle {
     Layout.fillWidth: true
     implicitHeight: 48
     radius: 12
-    color: "#0fffffff"
-    border.color: NumaAppearance.borderColor
-    border.width: NumaAppearance.controlBorderWidth
+    fillColor: "#0fffffff"
 
     RowLayout {
         anchors.fill: parent
@@ -45,13 +44,11 @@ Rectangle {
         anchors.rightMargin: 12
         spacing: 12
 
-        Rectangle {
+        RoundedSurfaceFrame {
             implicitWidth: 24
             implicitHeight: 24
             radius: 12
-            color: NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#3e2a55"
-            border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#6b528c"
-            border.width: NumaAppearance.controlBorderWidth
+            fillColor: NumaAppearance.rosePine ? NumaAppearance.highlightColor : "#3e2a55"
 
             Text {
                 anchors.centerIn: parent

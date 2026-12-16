@@ -20,6 +20,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import ".."
 
 // Borrowing Spotify's dancing album covers. Their app made them; we just press play.
 ColumnLayout {
@@ -127,11 +128,10 @@ ColumnLayout {
             font.pixelSize: 13
             Accessible.name: qsTr("Spotify sp_dc cookie")
 
-            background: Rectangle {
+            background: RoundedSurfaceFrame {
                 radius: 10
-                color: "#1b201c"
-                border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : cookieField.activeFocus ? "#c4a7e7" : "#3a413b"
-                border.width: NumaAppearance.controlBorderWidth
+                fillColor: "#1b201c"
+                border.color: cookieField.activeFocus ? NumaAppearance.accentColor : outlineColor
             }
         }
 

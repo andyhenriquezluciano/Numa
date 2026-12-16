@@ -125,7 +125,7 @@ Menu {
     // The shell owns the picker; this menu may be destroyed the moment it closes.
     function choosePlaylist() {
         const position = root.parent ? root.parent.mapToItem(null, root.x, root.y) : Qt.point(0, 0);
-        NumaLibrary.openPlaylistPicker(root.media, position);
+        NumaLibrary.openPlaylistPicker(root.media, position, !NumaNetwork.offline);
     }
 
     Entry {
@@ -142,7 +142,8 @@ Menu {
         text: qsTr("Add to playlist…")
         visible: root.isSong
         height: visible ? implicitHeight : 0
-        enabled: root.isSong && !root.media.unplayable && (root.isLocalSong || (NumaAuth.isSignedIn && !NumaNetwork.offline))
+        enabled: root.isSong && !root.media.unplayable
+            && (root.isLocalSong || root.downloadState === "downloaded" || (NumaAuth.isSignedIn && !NumaNetwork.offline))
         onTriggered: root.choosePlaylist()
     }
     Entry {
@@ -164,7 +165,7 @@ Menu {
     }
     Entry {
         text: qsTr("Remove from this playlist")
-        visible: root.isLocalSong && Boolean(root.media.localPlaylistId)
+        visible: root.isSong && Boolean(root.media.localPlaylistId)
         height: visible ? implicitHeight : 0
         onTriggered: NumaLocal.removeTrackById(root.media.localPlaylistId, root.media.id)
     }

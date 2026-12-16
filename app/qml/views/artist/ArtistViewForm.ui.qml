@@ -272,13 +272,12 @@ Item {
             }
 
             // The Wikipedia paragraph everyone skims before hitting play.
-            Rectangle {
+            RoundedSurfaceFrame {
                 width: parent.width
                 height: aboutColumn.height + 48
                 visible: !!root.detail.description
                 radius: 20
-                color: Qt.rgba(root.inkColor.r, root.inkColor.g, root.inkColor.b, 0.55)
-                border.color: "#12ffffff"
+                fillColor: Qt.rgba(root.inkColor.r, root.inkColor.g, root.inkColor.b, 0.55)
 
                 Column {
                     id: aboutColumn

@@ -43,6 +43,14 @@ void configureNativeFrame(QWindow *window, bool compact, bool videoFullScreen = 
     if (!window)
         return;
     const HWND handle = reinterpret_cast<HWND>(window->winId());
+    // The shell uses the native minimize capability even with a custom caption.
+    const LONG_PTR style = GetWindowLongPtrW(handle, GWL_STYLE);
+    constexpr LONG_PTR taskbarStyle = WS_SYSMENU | WS_MINIMIZEBOX;
+    if ((style & taskbarStyle) != taskbarStyle) {
+        SetWindowLongPtrW(handle, GWL_STYLE, style | taskbarStyle);
+        SetWindowPos(handle, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
     const qulonglong nativeId = reinterpret_cast<qulonglong>(handle);
     const bool firstConfiguration = window->property("numaConfiguredFrame").toULongLong() != nativeId;
     // Match the direct fullscreen/windowed transition instead of the taskbar zoom.
@@ -94,6 +102,7 @@ WindowState::WindowState(QObject *parent) : QObject(parent)
     connect(&m_unfocusedTimer, &QTimer::timeout, this, [this] { setUnfocused(true); });
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, &WindowState::updateState);
     connect(&m_occlusion, &WindowOcclusion::occludedChanged, this, &WindowState::updateState);
+    connect(&m_occlusion, &WindowOcclusion::externalFullscreenChanged, this, &WindowState::updateState);
 
     m_geometryAnimation.setDuration(0);
     m_geometryAnimation.setEasingCurve(QEasingCurve::InOutCubic);
@@ -144,6 +153,9 @@ bool WindowState::nativeEventFilter(const QByteArray &, void *message, qintptr *
     if (event->hwnd != handle || event->message != WM_WINDOWPOSCHANGING)
         return false;
     auto *position = reinterpret_cast<WINDOWPOS *>(event->lParam);
+    constexpr UINT geometryUnchanged = SWP_NOMOVE | SWP_NOSIZE;
+    if ((position->flags & geometryUnchanged) == geometryUnchanged)
+        return false;
     MONITORINFO monitorInfo{};
     monitorInfo.cbSize = sizeof(monitorInfo);
     if (!GetMonitorInfo(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitorInfo))
@@ -169,6 +181,8 @@ void WindowState::setWindow(QWindow *window)
     window->setIcon(QGuiApplication::windowIcon());
     m_previousVisibility = window->visibility();
     const auto scheduleSave = [this] {
+        if (m_leavingPlayerFullScreen)
+            return;
         m_saveTimer.start();
         applyFrame();
     };
@@ -350,12 +364,18 @@ void WindowState::updateState()
 {
     if (!m_window)
         return;
+    const bool active = qGuiApp->applicationState() == Qt::ApplicationActive;
+    const bool fullscreenSavings = !active && m_occlusion.externalFullscreen();
+    if (fullscreenSavings != m_fullscreenSavings) {
+        m_fullscreenSavings = fullscreenSavings;
+        emit fullscreenSavingsChanged();
+    }
     const bool minimized = m_window->visibility() == QWindow::Minimized
         || m_window->visibility() == QWindow::Hidden;
-    setIdle(minimized || !m_window->isVisible() || !m_window->isExposed()
-        || m_occlusion.occluded());
+    setIdle(fullscreenSavings || minimized || !m_window->isVisible() || !m_window->isExposed()
+        || (!active && m_occlusion.occluded()));
 
-    if (qGuiApp->applicationState() == Qt::ApplicationActive) {
+    if (active) {
         m_unfocusedTimer.stop();
         setUnfocused(false);
     } else if (!m_unfocused && !m_unfocusedTimer.isActive()) {

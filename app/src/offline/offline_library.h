@@ -32,6 +32,7 @@ class LocalLibrary;
 class OfflineLibrary final : public QObject {
   Q_OBJECT
   Q_PROPERTY(QVariantList songs READ songs NOTIFY changed)
+  Q_PROPERTY(QVariantList downloadedSongs READ downloadedSongs NOTIFY changed)
   Q_PROPERTY(QVariantList playlists READ playlists NOTIFY changed)
   // Shelves for the offline home page: { key, title, items }.
   Q_PROPERTY(QVariantList homeSections READ homeSections NOTIFY changed)
@@ -42,6 +43,7 @@ public:
 
   // Downloaded songs, newest first, then local files.
   [[nodiscard]] QVariantList songs() const;
+  [[nodiscard]] QVariantList downloadedSongs() const;
   // Local playlists, then saved YouTube playlists and albums with a downloaded song.
   [[nodiscard]] QVariantList playlists() const;
   [[nodiscard]] QVariantList homeSections() const;

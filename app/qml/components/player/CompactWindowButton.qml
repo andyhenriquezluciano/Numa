@@ -45,6 +45,8 @@ Button {
             ? (control.hovered && control.glyph !== "chevron-left"
                 ? Qt.rgba(control.hoverColor.r, control.hoverColor.g, control.hoverColor.b, control.down ? 0.23 : 0.16)
                 : control.hovered || control.down || control.activeFocus ? NumaAppearance.highlightColor : "transparent")
+            : control.active ? Qt.rgba(control.colors.accentColor.r, control.colors.accentColor.g,
+                                       control.colors.accentColor.b, control.hovered || control.down ? 0.30 : 0.20)
             : control.down ? "#26ffffff"
                             : control.hovered || control.activeFocus ? "#1affffff"
                                                                      : "transparent"

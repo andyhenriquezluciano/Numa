@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <utility>
 
 namespace {
 float easedBlend(float progress) { return 0.5f - 0.5f * std::cos(progress * 3.14159265358979323846f); }
@@ -54,6 +55,10 @@ public:
     std::unique_ptr<QSGTexture> previous, next;
     quint64 revision{0};
     float time{0}, intensity{0.92f}, saturation{1.24f}, blend{1}, brightness{1};
+};
+class KawarpNode final : public QSGGeometryNode {
+public:
+    QRectF rect;
 };
 bool KawarpShader::updateUniformData(RenderState &state, QSGMaterial *material, QSGMaterial *) {
     auto *m = static_cast<KawarpMaterial *>(material);
@@ -89,8 +94,10 @@ void KawarpBackground::setSource(const QUrl &source) {
     if (source == m_source) return;
     m_source = source;
     const auto generation = ++m_generation;
+    m_pendingArtwork.reset();
     if (m_reply) m_reply->abort();
     emit sourceChanged();
+    if (generation != m_generation) return;
     if (source.isEmpty()) {
         const bool wasReady = ready();
         m_previous = m_next = {};
@@ -120,32 +127,40 @@ void KawarpBackground::setSource(const QUrl &source) {
     auto *reply = m_network.get(request);
     m_reply = reply;
     connect(reply, &QNetworkReply::finished, this, [this, reply, generation] {
-        const bool ok = reply->error() == QNetworkReply::NoError;
-        const QByteArray data = ok ? reply->readAll() : QByteArray{};
         reply->deleteLater();
         if (generation != m_generation) return;
-        if (ok) prepare(data, {}, generation);
+        if (reply->error() == QNetworkReply::NoError) prepare(reply->readAll(), {}, generation);
         else qWarning() << "Unable to load immersive artwork:" << reply->errorString();
     });
 }
 void KawarpBackground::prepare(QByteArray data, QString path, quint64 generation) {
+    if (generation != m_generation) return;
+    if (m_preparingArtwork) {
+        m_pendingArtwork = ArtworkRequest{std::move(data), std::move(path), generation};
+        return;
+    }
+    m_preparingArtwork = true;
     auto *watcher = new QFutureWatcher<QImage>(this);
     connect(watcher, &QFutureWatcher<QImage>::finished, this, [this, watcher, generation] {
-        const QImage image = watcher->result();
         watcher->deleteLater();
-        if (generation != m_generation) return;
-        if (image.isNull()) {
-            qWarning() << "Unable to decode immersive artwork";
-            return;
+        if (generation == m_generation) {
+            const QImage image = watcher->result();
+            if (image.isNull()) {
+                qWarning() << "Unable to decode immersive artwork";
+            } else {
+                const bool wasReady = ready();
+                m_previous = wasReady ? KawarpArtwork::crossfade(m_previous, m_next, easedBlend(m_blend)) : image;
+                m_next = image;
+                m_blend = wasReady && m_running && isVisible() ? 0 : 1;
+                ++m_revision;
+                if (!wasReady) emit readyChanged();
+                syncTimer();
+                update();
+            }
         }
-        const bool wasReady = ready();
-        m_previous = wasReady ? KawarpArtwork::crossfade(m_previous, m_next, easedBlend(m_blend)) : image;
-        m_next = image;
-        m_blend = wasReady && m_running && isVisible() ? 0 : 1;
-        ++m_revision;
-        if (!wasReady) emit readyChanged();
-        syncTimer();
-        update();
+        m_preparingArtwork = false;
+        if (auto pending = std::exchange(m_pendingArtwork, std::nullopt))
+            prepare(std::move(pending->data), std::move(pending->path), pending->generation);
     });
     watcher->setFuture(QtConcurrent::run([data = std::move(data), path = std::move(path)] {
         QBuffer buffer;
@@ -229,9 +244,9 @@ void KawarpBackground::geometryChange(const QRectF &newGeometry, const QRectF &o
 }
 QSGNode *KawarpBackground::updatePaintNode(QSGNode *node, UpdatePaintNodeData *) {
     if (!ready() || !window() || width() <= 0 || height() <= 0) { delete node; return nullptr; }
-    auto *n = static_cast<QSGGeometryNode *>(node);
+    auto *n = static_cast<KawarpNode *>(node);
     if (!n) {
-        n = new QSGGeometryNode;
+        n = new KawarpNode;
         auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4);
         geometry->setDrawingMode(QSGGeometry::DrawTriangleStrip);
         n->setGeometry(geometry);
@@ -239,8 +254,11 @@ QSGNode *KawarpBackground::updatePaintNode(QSGNode *node, UpdatePaintNodeData *)
         n->setMaterial(new KawarpMaterial);
         n->setFlag(QSGNode::OwnsMaterial);
     }
-    QSGGeometry::updateTexturedRectGeometry(n->geometry(), boundingRect(), QRectF(0, 0, 1, 1));
-    n->markDirty(QSGNode::DirtyGeometry);
+    if (n->rect != boundingRect()) {
+        n->rect = boundingRect();
+        QSGGeometry::updateTexturedRectGeometry(n->geometry(), n->rect, QRectF(0, 0, 1, 1));
+        n->markDirty(QSGNode::DirtyGeometry);
+    }
     auto *m = static_cast<KawarpMaterial *>(n->material());
     if (m->revision != m_revision) {
         m->previous.reset(window()->createTextureFromImage(m_previous, QQuickWindow::TextureIsOpaque));

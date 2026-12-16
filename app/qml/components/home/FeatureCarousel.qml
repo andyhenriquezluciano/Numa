@@ -30,6 +30,7 @@ Item {
 
     // Entries are { eyebrow, media }.
     property var features: []
+    property bool loading: false
     readonly property bool canGoBack: rail.contentX > rail.originX + 1
     readonly property bool canGoForward: rail.contentX < rail.originX + rail.contentWidth - rail.width - 1
     // Full cards plus a 30% peek of the next.
@@ -166,6 +167,7 @@ Item {
 
             RoundedArtwork {
                 loadViewport: rail
+                showLoadingSkeleton: true
                 id: cover
                 visible: card.media.type !== "playlist"
 
@@ -177,6 +179,7 @@ Item {
             }
             PlaylistArtwork {
                 artworkViewport: rail
+                showLoadingSkeleton: true
                 id: playlistCover
                 x: cover.x
                 y: cover.y
@@ -269,6 +272,17 @@ Item {
                 }
             }
         }
+    }
+
+    LoadingSkeleton {
+        width: parent.width
+        loading: root.loading && !root.features.length || (rail.count > 0 && !rail.currentItem)
+        immediate: true
+        cardPresentation: "feature"
+        cardWidth: root.cardWidth
+        cardHeight: root.implicitHeight
+        cardColumnStep: root.cardWidth + rail.spacing
+        cardCount: root.features.length || root.columns + 1
     }
 
     RailArrow {

@@ -50,6 +50,6 @@ Rectangle {
     HoverHandler { id: hover }
     ToolTip.visible: hover.hovered
     ToolTip.delay: 400
-    ToolTip.text: qsTr("NÜMA detected AI-generation artifacts in this track (%1% confidence).")
+    ToolTip.text: !root.flagged ? "" : qsTr("NÜMA detected AI-generation artifacts in this track (%1% confidence).")
                   .arg(Math.round(NumaPlayback.slop.probability(trackId) * 100))
 }

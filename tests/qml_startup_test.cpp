@@ -1,5 +1,6 @@
 #include "account/cloud_cover_crop.h"
 #include "local/local_library.h"
+#include "window_occlusion.h"
 #include <QAbstractItemModel>
 #include <QGuiApplication>
 #include <QFontDatabase>
@@ -14,6 +15,8 @@
 #include <QDir>
 #include <QThread>
 #include <QTemporaryDir>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QElapsedTimer>
 #include <QColor>
 #include <QQuickStyle>
@@ -34,6 +37,15 @@ int main(int argc, char *argv[]) {
     if (QFontDatabase::addApplicationFont(QStringLiteral(":/qt/qml/Numa/app/qml/assets/fonts/inter_%1.ttf").arg(name)) < 0) return 1;
   application.setFont(QFont("Inter"));
   QTextStream output(stderr);
+  const QRect secondaryMonitor(-1920, 0, 1920, 1080);
+  if (!WindowOcclusion::isFullscreenFrame(secondaryMonitor, secondaryMonitor, false)
+      || !WindowOcclusion::isFullscreenFrame(secondaryMonitor.adjusted(1, 0, -2, 0), secondaryMonitor, false)
+      || WindowOcclusion::isFullscreenFrame(secondaryMonitor, secondaryMonitor, true)
+      || WindowOcclusion::isFullscreenFrame(secondaryMonitor.adjusted(0, 0, 0, -40), secondaryMonitor, false)
+      || WindowOcclusion::isFullscreenFrame(secondaryMonitor.adjusted(0, 0, 1920, 0), secondaryMonitor, false)) {
+    output << "Fullscreen savings must distinguish a monitor-sized foreground window from a regular maximized window.\n";
+    return 1;
+  }
   QFile manifest(QStringLiteral(":/qt/qml/Numa/qmldir"));
   if (!manifest.open(QIODevice::ReadOnly)) {
     output << "Numa QML module manifest is missing.\n";
@@ -117,6 +129,26 @@ int main(int argc, char *argv[]) {
   engine.rootContext()->setContextProperty(QStringLiteral("NumaAppearance"), QVariantMap{
       {"iconSource", "qrc:/qt/qml/Numa/app/qml/assets/numa-logo-rounded.svg"}, {"theme", "crystal"}, {"rosePine", false}, {"performanceMode", false}, {"borderColor", "#1cffffff"}, {"borderWidth", 1}, {"controlBorderWidth", 1}, {"bordersEnabled", true},
       {"textColor", "#f5f3ee"}, {"mutedColor", "#b4b8b1"}, {"accentColor", "#c4a7e7"}, {"surfaceColor", "#660e1210"}});
+  for (const auto &path : {QStringLiteral("docs/DocsSidebar"), QStringLiteral("releases/ReleasesSidebar")}) {
+    QQmlComponent panel(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Numa/app/qml/components/") + path + ".qml"));
+    std::unique_ptr<QObject> sidebar(panel.create());
+    if (!sidebar) {
+      output << panel.errorString() << '\n';
+      return 1;
+    }
+    auto *input = sidebar->findChild<QObject *>("sidebarSearchInput");
+    auto *clear = sidebar->findChild<QObject *>("sidebarSearchClear");
+    if (!input || !clear || !sidebar->setProperty("filter", QStringLiteral("lyrics"))
+        || input->property("text").toString() != "lyrics" || !clear->property("visible").toBool()
+        || !QMetaObject::invokeMethod(sidebar.get(), "focusSearch")
+        || !QMetaObject::invokeMethod(clear, "click") || !input->property("text").toString().isEmpty()
+        || clear->property("visible").toBool()) {
+      output << path << " must focus and clear the shared search field.\n";
+      return 1;
+    }
+    sidebar->setProperty("filter", QStringLiteral("new"));
+    if (input->property("text").toString() != "new") return 1;
+  }
   QQmlComponent component(&engine,
       QUrl(QStringLiteral("qrc:/qt/qml/Numa/app/qml/Main.qml")),
       QQmlComponent::PreferSynchronous);
@@ -147,7 +179,10 @@ int main(int argc, char *argv[]) {
         {"baseColor", dawn ? "#faf4ed" : rose ? "#191724" : "#0d0f12"}});
   QQmlComponent frame(&engine);
   frame.setData("import QtQuick\nimport Numa\nRoundedSurfaceFrame {}", QUrl());
-  std::unique_ptr<QObject> surface(frame.create());
+  QQmlContext frameContext(engine.rootContext());
+  auto frameAppearance = engine.rootContext()->contextProperty(QStringLiteral("NumaAppearance")).toMap();
+  frameContext.setContextProperty(QStringLiteral("NumaAppearance"), frameAppearance);
+  std::unique_ptr<QObject> surface(frame.create(&frameContext));
   if (!surface) {
     for (const auto &error : frame.errors()) output << error.toString() << '\n';
     return 1;
@@ -155,6 +190,21 @@ int main(int argc, char *argv[]) {
   auto *border = surface->property("border").value<QObject *>();
   if (!border || border->property("width").toInt() != (rose ? 0 : 1)) {
     output << "Controls must be borderless in Rose Pine.\n";
+    return 1;
+  }
+  if (surface->property("hasEdgeGlow").toBool() != !rose) {
+    output << "Visible Crystal control borders must use the player edge glow.\n";
+    return 1;
+  }
+  surface->setProperty("outlineWidth", rose ? 2 : 1);
+  if (border->property("width").toInt() != (rose ? 2 : 1)) {
+    output << "Menus must retain the outline width of their theme.\n";
+    return 1;
+  }
+  frameAppearance[QStringLiteral("bordersEnabled")] = false;
+  frameContext.setContextProperty(QStringLiteral("NumaAppearance"), frameAppearance);
+  if (border->property("width").toInt() != 0 || surface->property("hasEdgeGlow").toBool()) {
+    output << "Disabling borders must remove both the outline and its glow.\n";
     return 1;
   }
   QQmlComponent skeletonComponent(&engine);
@@ -205,10 +255,136 @@ int main(int argc, char *argv[]) {
     }
   }
   if (trackPlaceholders != 3 || layout->height() != 180) return 1;
+  {
+    QQmlComponent mediaSkeletonComponent(&engine);
+    mediaSkeletonComponent.setData(R"QML(
+import Numa
+import QtQuick
+Item {
+    width: 560; height: 112
+    LoadingSkeleton {
+        objectName: "artworkSkeleton"
+        anchors.fill: parent
+        artwork: true; immediate: true; loading: true
+    }
+    LoadingSkeleton {
+        objectName: "cardSkeleton"
+        width: parent.width
+        cardWidth: 250; cardHeight: 60; cardRows: 2
+        cardPresentation: "songlist"; immediate: true; loading: true
+    }
+}
+)QML", QUrl());
+    std::unique_ptr<QObject> mediaSkeleton(mediaSkeletonComponent.create());
+    auto *artwork = mediaSkeleton ? mediaSkeleton->findChild<QObject *>("artworkSkeleton") : nullptr;
+    auto *cards = mediaSkeleton ? mediaSkeleton->findChild<QObject *>("cardSkeleton") : nullptr;
+    auto *art = artwork ? artwork->property("item").value<QObject *>() : nullptr;
+    auto *cardLayout = cards ? qobject_cast<QQuickItem *>(cards->property("item").value<QObject *>()) : nullptr;
+    const auto *firstCard = cardLayout && !cardLayout->childItems().isEmpty() ? cardLayout->childItems().front() : nullptr;
+    const auto *firstCover = firstCard && !firstCard->childItems().isEmpty() ? firstCard->childItems().front() : nullptr;
+    if (!art || !firstCover || !cards->property("active").toBool() || art->property("height").toInt() != 112
+        || art->property("color").value<QColor>() != firstCover->property("color").value<QColor>()) {
+      output << "Artwork and shelf covers must display immediately and share their skeleton color.\n"
+             << mediaSkeletonComponent.errorString();
+      return 1;
+    }
+  }
+  {
+    QQuickWindow loadingWindow;
+    loadingWindow.resize(1200, 760);
+    QQmlComponent pageSkeletonComponent(&engine, QUrl(QStringLiteral(
+        "qrc:/qt/qml/Numa/app/qml/views/playlist/PlaylistLoadingSkeleton.qml")));
+    std::unique_ptr<QObject> pageSkeleton(pageSkeletonComponent.create());
+    if (!pageSkeleton) {
+      output << pageSkeletonComponent.errorString();
+      return 1;
+    }
+    pageSkeleton->setProperty("width", 1200);
+    pageSkeleton->setProperty("height", 760);
+    auto *pageItem = qobject_cast<QQuickItem *>(pageSkeleton.get());
+    pageItem->setParentItem(loadingWindow.contentItem());
+    loadingWindow.show();
+    auto *cover = pageItem->findChild<QQuickItem *>("playlistSkeletonCover");
+    auto *tracks = pageItem->findChild<QQuickItem *>("playlistSkeletonTracks");
+    if (!cover || !tracks || cover->width() != 284 || !tracks->property("active").toBool()
+        || tracks->property("trackRowCount").toInt() <= 3
+        || tracks->mapToItem(pageItem, QPointF()).x() != 364) {
+      output << "A loading playlist must immediately reserve its cover and fill its track column.\n";
+      return 1;
+    }
+    pageSkeleton->setProperty("width", 560);
+    const auto stacksCoverAboveTracks = [&] {
+      return cover->width() == 240 && tracks->mapToItem(pageItem, QPointF()).y()
+          > cover->mapToItem(pageItem, QPointF()).y() + cover->height();
+    };
+    QElapsedTimer layoutDelay;
+    layoutDelay.start();
+    while (!stacksCoverAboveTracks() && layoutDelay.elapsed() < 1000) {
+      application.processEvents();
+      QThread::msleep(5);
+    }
+    if (!stacksCoverAboveTracks()) {
+      output << "A narrow loading playlist must stack the track placeholders below its cover.\n";
+      return 1;
+    }
+  }
   skeleton->setProperty("loading", false);
   if (skeleton->property("active").toBool()) {
     output << "Completing a load must remove its skeleton immediately.\n";
     return 1;
+  }
+  QQmlComponent lyricSkeletonComponent(&engine);
+  lyricSkeletonComponent.setData(
+      "import Numa\nLoadingSkeleton { width: 640; lyrics: true; pageHeight: 600; lyricPixelSize: 32; loading: true }",
+      QUrl());
+  std::unique_ptr<QObject> lyricSkeleton(lyricSkeletonComponent.create());
+  const auto *lyricPage = lyricSkeleton
+      ? qobject_cast<QQuickItem *>(lyricSkeleton->property("item").value<QObject *>()) : nullptr;
+  if (!lyricPage || lyricPage->height() != 600) {
+    output << "Lyrics must reserve their full page immediately during loading.\n";
+    return 1;
+  }
+  QList<QQuickItem *> lyricLines;
+  for (auto *item : lyricPage->childItems())
+    if (item->objectName() == QStringLiteral("skeletonLyricLine"))
+      lyricLines.append(item);
+  if (lyricLines.size() < 5 || lyricLines.front()->y() <= 600 * 0.34) {
+    output << "Lyrics skeleton rows must match the opening verse area.\n";
+    return 1;
+  }
+  {
+    QQmlContext lyricContext(engine.rootContext());
+    const QVariantList lines{
+        QVariantMap{{"startTime", 1.0}, {"text", "First line"}},
+        QVariantMap{{"startTime", 3.0}, {"text", "Second line"},
+                    {"words", QVariantList{QVariantMap{{"startTime", 2.5}, {"text", "Second"}}}}}};
+    lyricContext.setContextProperty("NumaLyrics", QVariantMap{
+        {"status", "ready"}, {"mode", "synced"}, {"lines", lines}});
+    lyricContext.setContextProperty("NumaTranslation", QVariantMap{
+        {"enabled", false}, {"status", "idle"}, {"message", ""}, {"lines", QVariantList{}}});
+    const auto setLyricPlayback = [&](bool playing) {
+      lyricContext.setContextProperty("NumaPlayback", QVariantMap{
+          {"playing", playing}, {"audiblePosition", 2.42}, {"transitionPosition", 0.0}});
+    };
+    setLyricPlayback(true);
+    QQmlComponent lyricsViewComponent(&engine);
+    lyricsViewComponent.setData("import Numa\nLyricsView { running: false; clock: 2.42 }", QUrl());
+    std::unique_ptr<QObject> lyricsView(lyricsViewComponent.create(&lyricContext));
+    if (!lyricsView || lyricsView->property("currentIndex").toInt() != 1) {
+      output << "While playing, the 90 ms visual lead must activate the line at its first word.\n"
+             << lyricsViewComponent.errorString();
+      return 1;
+    }
+    setLyricPlayback(false);
+    if (lyricsView->property("currentIndex").toInt() != 0) {
+      output << "Paused lyrics must use the unadjusted position.\n";
+      return 1;
+    }
+    lyricsView->setProperty("clock", 2.6);
+    if (lyricsView->property("currentIndex").toInt() != 1) {
+      output << "A first word before the line timestamp must activate the line even while paused.\n";
+      return 1;
+    }
   }
   for (bool active : {false, true}) {
     engine.rootContext()->setContextProperty(QStringLiteral("NumaParty"), QVariantMap{
@@ -273,6 +449,7 @@ int main(int argc, char *argv[]) {
     import QtQuick
     QtObject {
       property int revision: 0
+      property int metricTrackCount: 1
       property var playlistItems: []
       function section(key) {
         if (key === "metrics")
@@ -282,15 +459,22 @@ int main(int argc, char *argv[]) {
       function metricArtistArtwork(name) { return "" }
       function listeningMetrics(days) {
         return {listens: 6, heardMs: 180000, songs: 1,
-                tracks: [{id: "test", title: "Song", artist: "Artist", listenCount: 6}],
+                tracks: Array.from({length: metricTrackCount}, (_, index) => ({
+                    id: index === 0 ? "test" : "song-" + index,
+                    title: index === 0 ? "Song" : "Song " + index, artist: "Artist", listenCount: 6
+                })),
                 artists: [{title: "Artist", listenCount: 6, songCount: 1}],
                 albums: [{title: "Album", listenCount: 6, songCount: 1}]};
       }
       function visiblePlaylists(items) { return items }
+      function visibleSections(items) { return items }
       function artworkFor(id, fallback) { return fallback }
       property bool saved: false
       property bool automatic: false
       property bool busy: false
+      property bool canResetMetrics: true
+      property bool metricsResetPending: false
+      function resetMetrics() { metricsResetPending = true }
       property string status: "Ready"
       function syncNow() { busy = true; status = "Syncing" }
       property bool defaultsHidden: true
@@ -310,6 +494,35 @@ int main(int argc, char *argv[]) {
   std::unique_ptr<QObject> sync(mockSync.create());
   if (!sync) return 1;
   engine.rootContext()->setContextProperty("NumaSync", sync.get());
+  QQmlComponent verdictsComponent(&engine);
+  verdictsComponent.setData(R"(
+    import QtQuick
+    QtObject {
+      property int revision: 0
+      function isFlagged(id) { return false }
+      function probability(id) { return 0 }
+    }
+  )", QUrl());
+  std::unique_ptr<QObject> verdicts(verdictsComponent.create());
+  if (!verdicts) return 1;
+  const auto verdictObject = QVariant::fromValue(verdicts.get());
+  QQmlComponent downloadsComponent(&engine);
+  downloadsComponent.setData(R"(
+    import QtQuick
+    QtObject {
+      property int revision: 0
+      function isDownloaded(id) { return false }
+    }
+  )", QUrl());
+  std::unique_ptr<QObject> downloadStatus(downloadsComponent.create());
+  if (!downloadStatus) return 1;
+  engine.rootContext()->setContextProperty("NumaDownloads", downloadStatus.get());
+  engine.rootContext()->setContextProperty("NumaLyrics", QVariantMap{
+      {"mode", "plain"}, {"lines", QVariantList{}}, {"status", "idle"}, {"source", ""}});
+  engine.rootContext()->setContextProperty("NumaTranslation", QVariantMap{
+      {"enabled", false}, {"status", "idle"}, {"message", ""}, {"lines", QVariantList{}}});
+  engine.rootContext()->setContextProperty("NumaWindowState", QVariantMap{
+      {"fullscreenSavings", false}, {"backgroundIdle", false}});
   QQmlComponent networkMock(&engine);
   networkMock.setData(R"(
     import QtQuick
@@ -384,10 +597,10 @@ int main(int argc, char *argv[]) {
   if (!searchView) return 1;
   auto *searchScroll = searchView->property("navigationScroll").value<QObject *>();
   if (!searchScroll) return 1;
-  const auto visibleResultIndexes = [&] {
+  const auto visibleResultIndexes = [&](const char *objectName = "searchResultContent") {
     QList<int> indexes;
-    const auto collect = [&indexes](auto &&self, const QQuickItem *item) -> void {
-      if (item->objectName() == "searchResultContent") {
+    const auto collect = [&indexes, objectName](auto &&self, const QQuickItem *item) -> void {
+      if (item->objectName() == QLatin1String(objectName)) {
         indexes.append(item->parentItem()->property("index").toInt());
         return;
       }
@@ -433,6 +646,18 @@ int main(int argc, char *argv[]) {
     output << "Album search must also load its grid around the visible results.\n";
     return 1;
   }
+  searchView->setProperty("loading", true);
+  application.processEvents();
+  if (visibleResultIndexes("searchResultSkeleton").isEmpty() || !visibleResultIndexes().isEmpty()) {
+    output << "Search must replace stale results with placeholders while loading.\n";
+    return 1;
+  }
+  searchView->setProperty("loading", false);
+  application.processEvents();
+  if (!visibleResultIndexes("searchResultSkeleton").isEmpty() || visibleResultIndexes().isEmpty()) {
+    output << "Search placeholders must disappear when results are ready.\n";
+    return 1;
+  }
   longSearch.reset();
   QTemporaryDir artworkDirectory;
   if (!artworkDirectory.isValid()) return 1;
@@ -445,6 +670,34 @@ int main(int argc, char *argv[]) {
   if (!firstCover.save(firstCoverPath) || !nextCover.save(nextCoverPath)) return 1;
   const auto firstCoverUrl = QUrl::fromLocalFile(firstCoverPath);
   const auto nextCoverUrl = QUrl::fromLocalFile(nextCoverPath);
+  QQmlComponent backdropComponent(&engine);
+  backdropComponent.setData("import Numa\nKawarpBackground {}", QUrl());
+  std::unique_ptr<QObject> backdrop(backdropComponent.create());
+  if (!backdrop) {
+    output << backdropComponent.errorString() << '\n';
+    return 1;
+  }
+  backdrop->setProperty("source", firstCoverUrl);
+  backdrop->setProperty("source", nextCoverUrl);
+  backdrop->setProperty("source", QUrl());
+  backdrop->setProperty("source", QUrl::fromLocalFile(artworkDirectory.filePath("missing.png")));
+  backdrop->setProperty("source", nextCoverUrl);
+  QElapsedTimer backdropLoad;
+  backdropLoad.start();
+  while (!backdrop->property("ready").toBool() && backdropLoad.elapsed() < 3000) {
+    application.processEvents();
+    QThread::msleep(2);
+  }
+  if (!backdrop->property("ready").toBool()) {
+    output << "The immersive backdrop must load the latest artwork after rapid source changes.\n";
+    return 1;
+  }
+  backdrop->setProperty("source", QUrl());
+  if (backdrop->property("ready").toBool()) {
+    output << "Clearing the immersive backdrop must release the displayed artwork.\n";
+    return 1;
+  }
+  backdrop.reset();
   QQmlComponent paletteComponent(&engine);
   paletteComponent.setData("import Numa\nArtworkPalette {}", QUrl());
   std::unique_ptr<QObject> palette(paletteComponent.create());
@@ -472,6 +725,20 @@ int main(int argc, char *argv[]) {
   if (!palette->property("ready").toBool()) {
     output << "Reaching the palette cache limit must retain recently used covers.\n";
     return 1;
+  }
+  if (!loadPalette(nextCoverUrl)) return 1;
+  const auto expectedPalette = palette->property("palette").toMap();
+  for (int index = 0; index < 16; ++index) {
+    const QString path = artworkDirectory.filePath(QStringLiteral("palette-burst-%1.png").arg(index));
+    if (!QFile::copy(index == 15 ? nextCoverPath : firstCoverPath, path)) return 1;
+    if (index == 15) {
+      if (!loadPalette(QUrl::fromLocalFile(path)) || palette->property("palette").toMap() != expectedPalette) {
+        output << "Rapid cover changes must eventually publish only the final cover's palette.\n";
+        return 1;
+      }
+    } else {
+      palette->setProperty("source", QUrl::fromLocalFile(path));
+    }
   }
   QQmlComponent artworkComponent(&engine);
   artworkComponent.setData("import QtQuick\nimport Numa\nRoundedArtwork { width: 64; height: 64 }", QUrl());
@@ -516,16 +783,37 @@ int main(int argc, char *argv[]) {
     output << "Rapid artwork changes must leave the latest thumbnail visible.\n";
     return 1;
   }
+  artwork->setProperty("source", QUrl::fromLocalFile(artworkDirectory.filePath("missing.png")));
+  artwork->setProperty("fallbackSources", QVariantList{firstCoverUrl});
+  if (!waitForCover(firstCoverUrl)) {
+    output << "Missing cover art must use a valid fallback.\n";
+    return 1;
+  }
+  artwork->setProperty("fallbackSources", QVariantList{nextCoverUrl});
+  if (!waitForCover(nextCoverUrl)) {
+    output << "New cover metadata must replace stale fallback candidates.\n";
+    return 1;
+  }
   QQmlComponent queuedArtwork(&engine);
   queuedArtwork.setData(R"(
     import QtQuick
     import Numa
-    Item {
-      id: viewport
+    Flickable {
+      id: page
       width: 200
       height: 200
+      contentHeight: 1400
+      clip: true
       property alias cover: tile
-      RoundedArtwork { id: tile; width: 64; height: 64; visible: false; loadViewport: viewport }
+      Flickable {
+        id: rail
+        y: 1000
+        width: page.width
+        height: 64
+        clip: true
+        RoundedArtwork { id: tile; width: 64; height: 64; visible: false; loadViewport: rail }
+      }
+      WheelGlide { view: page }
     }
   )", QUrl());
   std::unique_ptr<QObject> viewport(queuedArtwork.create());
@@ -539,6 +827,15 @@ int main(int argc, char *argv[]) {
   application.processEvents();
   if (!queuedCover->property("grantedThumbnail").toString().isEmpty()) return 1;
   queuedCover->setProperty("visible", true);
+  for (int i = 0; i < 12; ++i) {
+    application.processEvents();
+    QThread::msleep(5);
+  }
+  if (!queuedCover->property("grantedThumbnail").toString().isEmpty()) {
+    output << "A cover outside the parent scrolling page must stay queued.\n";
+    return 1;
+  }
+  viewport->setProperty("contentY", 950);
   QElapsedTimer queuedTimeout;
   queuedTimeout.start();
   while (!queuedCover->property("hasImage").toBool() && queuedTimeout.elapsed() < 3000) {
@@ -546,11 +843,106 @@ int main(int argc, char *argv[]) {
     QThread::msleep(5);
   }
   if (!queuedCover->property("hasImage").toBool()) {
-    output << "A queued cover must load when its delegate becomes visible.\n";
+    output << "Scrolling into a shelf must prioritize its queued cover.\n";
+    return 1;
+  }
+  {
+    QTcpServer coverServer;
+    if (!coverServer.listen(QHostAddress::LocalHost)) return 1;
+    QFile png(firstCoverPath);
+    if (!png.open(QIODevice::ReadOnly)) return 1;
+    const auto bytes = png.readAll();
+    int requests = 0;
+    QObject::connect(&coverServer, &QTcpServer::newConnection, &coverServer, [&] {
+      auto *socket = coverServer.nextPendingConnection();
+      QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+        if (!socket->peek(socket->bytesAvailable()).contains("\r\n\r\n")) return;
+        socket->readAll();
+        ++requests;
+        socket->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: no-store\r\n"
+                      "Connection: close\r\nContent-Length: " + QByteArray::number(bytes.size()) + "\r\n\r\n" + bytes);
+        socket->disconnectFromHost();
+      });
+    });
+    const QUrl url(QStringLiteral("http://127.0.0.1:%1/cover.png").arg(coverServer.serverPort()));
+    const auto createCover = [&]() -> std::unique_ptr<QObject> {
+      std::unique_ptr<QObject> page(queuedArtwork.create());
+      if (!page) return {};
+      auto *tile = page->property("cover").value<QObject *>();
+      if (!tile) return {};
+      page->setProperty("contentY", 950);
+      tile->setProperty("visible", true);
+      tile->setProperty("source", url);
+      return page;
+    };
+    auto firstPage = createCover();
+    if (!firstPage) return 1;
+    auto *first = firstPage->property("cover").value<QObject *>();
+    queuedTimeout.restart();
+    while (!first->property("hasImage").toBool() && queuedTimeout.elapsed() < 3000) {
+      application.processEvents();
+      QThread::msleep(5);
+    }
+    if (!first->property("hasImage").toBool()) {
+      output << "The first visit must load the remote thumbnail.\n";
+      return 1;
+    }
+    firstPage.reset();
+    application.processEvents();
+    auto secondPage = createCover();
+    if (!secondPage) return 1;
+    auto *second = secondPage->property("cover").value<QObject *>();
+    if (!second->property("retainedThumbnail").toBool() || !second->property("hasImage").toBool() || requests != 1) {
+      output << "Recreated artwork must use the retained image immediately without another HTTP request.\n";
+      return 1;
+    }
+  }
+  QQmlComponent thumbnailPriority(&engine);
+  thumbnailPriority.setData(R"(
+    import QtQuick
+    import Numa
+    QtObject {
+      property Component requestType: Component {
+        QtObject {
+          property bool visible: true
+          property real distance: 0
+          property string thumbnailCandidate: "test"
+          property string grantedThumbnail: ""
+          function thumbnailDistance() { return distance }
+        }
+      }
+      function testPriority() {
+        const previous = Array.from({length: 6}, () => requestType.createObject(this));
+        const next = requestType.createObject(this);
+        try {
+          previous.forEach(cover => ThumbnailQueue.request(cover));
+          ThumbnailQueue.dispatch();
+          if (previous.some(cover => !cover.grantedThumbnail))
+            return false;
+          previous.forEach(cover => { cover.distance = 900; });
+          ThumbnailQueue.request(next);
+          ThumbnailQueue.dispatch();
+          return Boolean(next.grantedThumbnail)
+              && previous.filter(cover => !cover.grantedThumbnail).length === 1;
+        } finally {
+          [next, ...previous].forEach(cover => {
+            ThumbnailQueue.release(cover);
+            cover.destroy();
+          });
+        }
+      }
+    }
+  )", QUrl());
+  std::unique_ptr<QObject> priorityCheck(thumbnailPriority.create());
+  QVariant prioritiesPassed;
+  if (!priorityCheck || !QMetaObject::invokeMethod(priorityCheck.get(), "testPriority",
+        Q_RETURN_ARG(QVariant, prioritiesPassed)) || !prioritiesPassed.toBool()) {
+    output << "Visible artwork must reclaim a slot from an in-flight offscreen thumbnail.\n"
+           << thumbnailPriority.errorString() << '\n';
     return 1;
   }
   QQmlComponent mockAccount(&engine);
-  mockAccount.setData("import QtQuick\nQtObject { property bool isSignedIn: false }", QUrl());
+  mockAccount.setData("import QtQuick\nQtObject { property bool isSignedIn: false; property string userId: \"test-account\" }", QUrl());
   std::unique_ptr<QObject> account(mockAccount.create());
   if (!account) return 1;
   engine.rootContext()->setContextProperty("NumaAccount", account.get());
@@ -563,15 +955,23 @@ int main(int argc, char *argv[]) {
       id: fixture
       width: 700; height: 600
       color: "#181622"
+      property color searchTintColor: "#53512d"
+      property Item searchBackdrop: artworkBackdrop
+      Item { id: artworkBackdrop }
       function playlistSearchOrder(query) {
         return quickSearch.computeMatches(query).map(match => match.track.id).join(",");
       }
       function replacePlaylistSearchTracks() {
         quickSearch.tracks = [{id: "replacement", title: "Nueva mañana"}];
       }
+      function openScrollablePlaylistSearch() {
+        quickSearch.tracks = Array.from({length: 12}, (_, index) =>
+            ({id: "result-" + index, title: "Resultado " + index}));
+        quickSearch.openWithQuery("resultado");
+      }
       PlaylistQuickSearch {
         id: quickSearch
-        backdrop: fixture.contentItem
+        objectName: "playlistQuickSearch"
         detail: ({ author: "MaÑana" })
         tracks: [
           {id: "album", title: "Otra", artist: "Artista", album: "Mañana"},
@@ -584,6 +984,22 @@ int main(int argc, char *argv[]) {
         ]
       }
       CloudCollectionAction { x: 50; y: 50; media: ({id: "PL123", title: "Playlist", type: "playlist"}) }
+      DownloadProgressControl {
+        objectName: "downloadProgress"
+        anchors.right: parent.right
+        anchors.rightMargin: 12
+        anchors.verticalCenter: parent.verticalCenter
+        downloads: QtObject {
+          objectName: "downloadsFixture"
+          property int pending: 2
+          property bool paused: false
+          property var pendingTracks: [
+            {track: {id: "one", title: "First song"}, queued: false, progress: 0.5},
+            {track: {id: "two", title: "Second song"}, queued: true, progress: 0}
+          ]
+          signal activityChanged()
+        }
+      }
       SettingsSegmented {
         objectName: "testChoice"; x: 50; y: 120
         currentValue: "adaptive"
@@ -640,6 +1056,67 @@ int main(int argc, char *argv[]) {
   if (!window || !libraryButton || !artworkButton || !menu || !choice) return 1;
   window->show();
   for (int i = 0; i < 12; ++i) { application.processEvents(); QThread::msleep(10); }
+  auto *downloadControl = controlsObject->findChild<QQuickItem *>("downloadProgress");
+  auto *downloadPopup = controlsObject->findChild<QObject *>("downloadProgressPopup");
+  auto *downloadsFixture = controlsObject->findChild<QObject *>("downloadsFixture");
+  if (!downloadControl || !downloadPopup || !downloadsFixture ||
+      qAbs(downloadControl->x() + downloadControl->width() + 12 - window->width()) > 0.5 ||
+      qAbs(downloadControl->y() + downloadControl->height() / 2 - window->height() / 2.0) > 0.5) {
+    output << "Downloads must be anchored midway down the right edge.\n";
+    return 1;
+  }
+  QMetaObject::invokeMethod(downloadPopup, "open");
+  for (int i = 0; i < 12; ++i) { application.processEvents(); QThread::msleep(10); }
+  auto *downloadSongs = controlsObject->findChild<QObject *>("downloadProgressSongs");
+  if (!downloadSongs || downloadSongs->property("count").toInt() != 2 ||
+      qAbs(downloadPopup->property("width").toDouble() - 288) > 0.5 ||
+      downloadPopup->property("x").toDouble() + downloadPopup->property("width").toDouble() > 0) {
+    output << "Downloads must open a song list to the left of the button.\n";
+    return 1;
+  }
+  auto *downloadPause = controlsObject->findChild<QQuickItem *>("downloadPauseAction");
+  auto *downloadStop = controlsObject->findChild<QQuickItem *>("downloadStopAction");
+  if (!downloadPause || !downloadStop || !downloadStop->parentItem() ||
+      qAbs(downloadPause->x()) > 0.5 ||
+      qAbs(downloadStop->x() + downloadStop->width() - downloadStop->parentItem()->width()) > 0.5) {
+    output << "Download actions must sit at opposite edges of the panel.\n";
+    return 1;
+  }
+  downloadsFixture->setProperty("pending", 0);
+  for (int i = 0; i < 20; ++i) { application.processEvents(); QThread::msleep(10); }
+  if (downloadControl->isVisible() || downloadPopup->property("visible").toBool()) {
+    output << "Download controls must close when the queue is empty.\n";
+    return 1;
+  }
+  QMetaObject::invokeMethod(controlsObject.get(), "openScrollablePlaylistSearch");
+  for (int i = 0; i < 24; ++i) { application.processEvents(); QThread::msleep(10); }
+  auto *quickSearch = controlsObject->findChild<QObject *>("playlistQuickSearch");
+  auto *searchSurface = quickSearch ? quickSearch->property("background").value<QObject *>() : nullptr;
+  if (!searchSurface || searchSurface->property("backdrop").value<QObject *>()
+      != controlsObject->property("searchBackdrop").value<QObject *>()
+      || searchSurface->property("neutralTintColor").value<QColor>() != QColor("#53512d")) {
+    output << "Playlist search must use the window's artwork backdrop and tint.\n";
+    return 1;
+  }
+  auto *results = controlsObject->findChild<QQuickItem *>("playlistQuickSearchResults");
+  auto *resultsBar = controlsObject->findChild<QQuickItem *>("playlistQuickSearchScrollBar");
+  auto *firstResult = results ? qobject_cast<QQuickItem *>(results->property("currentItem").value<QObject *>()) : nullptr;
+  if (!quickSearch || !firstResult || !resultsBar || !resultsBar->isVisible() ||
+      firstResult->mapToScene(QPointF(firstResult->width(), 0)).x() + 4 > resultsBar->mapToScene(QPointF()).x()) {
+    output << "Playlist search results must leave a gutter before the scrollbar.\n";
+    return 1;
+  }
+  const auto nextResultPoint = firstResult->mapToScene(QPointF(50, firstResult->height() + 12));
+  QMouseEvent resultHover(QEvent::MouseMove, nextResultPoint, QPointF(window->mapToGlobal(nextResultPoint.toPoint())),
+                          Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(window, &resultHover);
+  application.processEvents();
+  if (quickSearch->property("focusedTrackIndex").toInt() != 0 || firstResult->property("highlighted").toBool()) {
+    output << "Hovering a search result must leave the playlist position alone.\n";
+    return 1;
+  }
+  QMetaObject::invokeMethod(quickSearch, "close");
+  for (int i = 0; i < 20; ++i) { application.processEvents(); QThread::msleep(10); }
   auto *flatSetting = controlsObject->findChild<QObject *>("flatSettingsSlider");
   auto *flatSlider = flatSetting ? qobject_cast<QQuickItem *>(flatSetting->property("slider").value<QObject *>()) : nullptr;
   auto *flatHandle = flatSlider ? qobject_cast<QQuickItem *>(flatSlider->property("handle").value<QObject *>()) : nullptr;
@@ -676,8 +1153,24 @@ int main(int argc, char *argv[]) {
     return 1;
   }
   auto *syncButton = controlsObject->findChild<QObject *>("syncLibraryNow");
-  if (!syncButton || syncButton->property("enabled").toBool()) return 1;
+  auto *resetStats = controlsObject->findChild<QObject *>("resetListeningStats");
+  auto *resetStatsConfirmation = controlsObject->findChild<QObject *>("resetListeningStatsConfirmation");
+  if (!syncButton || syncButton->property("enabled").toBool() ||
+      !resetStats || !resetStatsConfirmation || resetStats->property("enabled").toBool()) return 1;
   account->setProperty("isSignedIn", true);
+  sync->setProperty("canResetMetrics", false);
+  if (resetStats->property("enabled").toBool()) return 1;
+  sync->setProperty("canResetMetrics", true);
+  if (!resetStats->property("enabled").toBool()) return 1;
+  QMetaObject::invokeMethod(resetStats, "clicked");
+  if (sync->property("metricsResetPending").toBool() || !resetStatsConfirmation->property("visible").toBool()) {
+    output << "Resetting listening statistics must ask for confirmation first.\n";
+    return 1;
+  }
+  QMetaObject::invokeMethod(resetStatsConfirmation, "accepted");
+  QMetaObject::invokeMethod(resetStatsConfirmation, "close");
+  if (!sync->property("metricsResetPending").toBool() || resetStats->property("enabled").toBool()) return 1;
+  sync->setProperty("metricsResetPending", false);
   if (!syncButton->property("enabled").toBool()) return 1;
   QMetaObject::invokeMethod(syncButton, "clicked");
   if (!sync->property("busy").toBool() || syncButton->property("enabled").toBool()) return 1;
@@ -720,7 +1213,8 @@ int main(int argc, char *argv[]) {
   auto *syncAction = qobject_cast<QQuickItem *>(syncButton);
   auto *signOut = accountLayout ? qobject_cast<QQuickItem *>(accountLayout->property("signOutButton").value<QObject *>()) : nullptr;
   auto *syncDescription = controlsObject->findChild<QQuickItem *>("syncDescription");
-  if (!accountLayout || !syncAction || !signOut || !syncDescription) return 1;
+  auto *resetAction = qobject_cast<QQuickItem *>(resetStats);
+  if (!accountLayout || !syncAction || !signOut || !syncDescription || !resetAction) return 1;
   const auto syncCorner = syncAction->mapToItem(accountLayout, QPointF(syncAction->width(), 0));
   const auto profileCorner = signOut->mapToItem(accountLayout, QPointF(signOut->width(), signOut->height()));
   if (syncCorner.y() <= profileCorner.y() || qAbs(syncCorner.x() - accountLayout->width()) > 1
@@ -731,10 +1225,16 @@ int main(int argc, char *argv[]) {
     return 1;
   }
   const auto textCorner = syncDescription->mapToItem(accountLayout, QPointF(syncDescription->width(), 0));
+  const auto resetCorner = resetAction->mapToItem(accountLayout, QPointF());
+  if (resetCorner.x() - textCorner.x() < 23 || resetCorner.y() <= syncCorner.y()
+      || qAbs(resetCorner.x() + resetAction->width() - syncCorner.x()) > 1) {
+    output << "The reset and sync actions must share a right column with a horizontal gap from the copy.\n";
+    return 1;
+  }
   if (textCorner.x() > syncCorner.x() - syncAction->width() - 20
-      || textCorner.y() >= syncCorner.y() + syncAction->height()
+      || textCorner.y() >= resetCorner.y() + resetAction->height()
       || textCorner.y() + syncDescription->height() <= syncCorner.y()) {
-    output << "Account sync copy must wrap to the left of its button.\n";
+    output << "Account sync copy must wrap to the left of the action column.\n";
     return 1;
   }
   accountLayout->setWidth(260);
@@ -796,16 +1296,16 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("NumaAppearance", QVariantMap{
       {"iconSource", "qrc:/qt/qml/Numa/app/qml/assets/numa-logo-rounded.svg"}, {"theme", "rose_pine_dawn"}, {"rosePine", true}, {"performanceMode", true}, {"layoutStyle", "glade"},
       {"baseColor", "#faf4ed"}, {"surfaceColor", "#fffaf3"}, {"overlayColor", "#f2e9e1"}, {"highlightColor", "#efd4cf"},
-      {"textColor", "#575279"}, {"mutedColor", "#797593"}, {"accentColor", "#d7827e"},
+      {"downloadedColor", "#31748f"}, {"textColor", "#575279"}, {"mutedColor", "#797593"}, {"accentColor", "#d7827e"},
       {"borderColor", "#d7827e"}, {"bordersEnabled", false}, {"borderWidth", 0}, {"controlBorderWidth", 0},
       {"animatedArtworkEnabled", false}, {"animatedCollageEnabled", false}, {"showBitrate", false}});
     engine.rootContext()->setContextProperty("NumaPlayback", QVariantMap{
-      {"track", QVariantMap{{"id", "preview"}, {"title", "Let It Happen"}, {"artist", "Tame Impala"}, {"thumbnail", ""}}},
+      {"slop", verdictObject}, {"track", QVariantMap{{"id", "preview"}, {"title", "Let It Happen"}, {"artist", "Tame Impala"}, {"thumbnail", ""}}},
       {"transitionTrack", QVariantMap{{"thumbnail", ""}}}, {"crossfadeActive", false}, {"crossfadeProgress", 0},
       {"playing", true}, {"loading", false}, {"canGoNext", true}, {"canGoPrevious", true},
       {"shuffleEnabled", false}, {"repeatMode", "off"}, {"duration", 460}, {"displayDuration", 460}, {"displayPosition", 228}, {"errorMessage", ""}, {"bitrate", 0}});
-    engine.rootContext()->setContextProperty("NumaHome", QVariantMap{{"volume", 0.7}, {"playlists", QVariantList{}}, {"playlistsError", ""}, {"playlistsLoading", false}});
-    engine.rootContext()->setContextProperty("NumaLocal", QVariantMap{{"playlists", QVariantList{}}});
+    engine.rootContext()->setContextProperty("NumaHome", QVariantMap{{"volume", 0.7}, {"loading", false}, {"playlists", QVariantList{}}, {"playlistsError", ""}, {"playlistsLoading", false}});
+    engine.rootContext()->setContextProperty("NumaLocal", QVariantMap{{"busy", false}, {"playlists", QVariantList{}}});
     engine.rootContext()->setContextProperty("NumaOffline", QVariantMap{{"playlists", QVariantList{}}});
     engine.rootContext()->setContextProperty("NumaPlaylist", QVariantMap{{"detail", QVariantMap{}}});
     engine.rootContext()->setContextProperty("NumaAuth", QVariantMap{{"isSignedIn", true}});
@@ -826,8 +1326,10 @@ int main(int argc, char *argv[]) {
         SettingsNavItem { x: 540; y: 312; width: 200; entry: ({key: "accounts", label: "Cuentas", icon: "circle-user-round"}) }
         CollectionHero { x: 250; y: 20; width: 260; title: "Música que me gusta"; kind: "Lista de reproducción"; byline: "Edsen"; meta: ["211 canciones", "12 h 21 min"]; gradientCover: true }
         LibraryHeader { x: 540; y: 26; width: 590 }
-        LibraryPill { x: 550; y: 110; text: "Todo"; checked: true }
-        LibraryPill { x: 620; y: 110; text: "Métricas" }
+        SidebarSearchField { x: 540; y: 404; width: 230; height: 40; placeholderText: "Buscar en la documentación" }
+        SidebarSearchField { x: 540; y: 454; width: 230; height: 40; text: "Novedades" }
+        LibraryPill { x: 604; y: 96; text: "Todo"; checked: true }
+        LibraryPill { x: 674; y: 96; text: "Métricas" }
         MediaCard { x: 550; y: 170; width: 290; presentation: "songlist"; media: ({id: "other", title: "Let It Happen", artist: "Tame Impala", type: "song"}) }
         PlayerBar { objectName: "dawnPlayer"; x: 20; y: 520; width: 1120; height: 64; backdrop: backdrop }
       }
@@ -877,6 +1379,8 @@ int main(int argc, char *argv[]) {
     if (!dawnWindow->grabWindow().save(captureDir + "/rose-pine-dawn.png")) return 1;
     dawnWindow->close();
   }
+  engine.rootContext()->setContextProperty("NumaPlayback", QVariantMap{
+      {"track", QVariantMap{{"id", ""}}}, {"slop", verdictObject}, {"playing", false}});
   QQmlComponent metricsComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Numa/app/qml/views/library/ListeningMetrics.qml")));
   std::unique_ptr<QObject> metricsObject(metricsComponent.create());
   if (!metricsObject) {
@@ -887,6 +1391,106 @@ int main(int argc, char *argv[]) {
   metricsObject->setProperty("height", 650);
   metricsObject->setProperty("period", 7);
   application.processEvents();
+  sync->setProperty("metricTrackCount", 14);
+  QQmlContext rankingContext(engine.rootContext());
+  auto rankingAppearance = engine.rootContext()->contextProperty("NumaAppearance").toMap();
+  rankingAppearance.insert("rosePine", false);
+  rankingAppearance.insert("performanceMode", false);
+  rankingContext.setContextProperty("NumaAppearance", rankingAppearance);
+  QQmlComponent rankingFixture(&engine);
+  rankingFixture.setData(R"(
+    import QtQuick
+    import Numa
+    Window {
+      width: 900; height: 650
+      property color playbackAccentColor: "#5088a7"
+      property color searchTintColor: "#284b53"
+      property Item searchBackdrop: testScene
+      Item { id: testScene; anchors.fill: parent }
+      ListeningMetrics { anchors.fill: parent }
+    }
+  )", QUrl());
+  std::unique_ptr<QObject> rankingWindow(rankingFixture.create(&rankingContext));
+  if (!rankingWindow) { output << rankingFixture.errorString() << '\n'; return 1; }
+  auto *rankingView = qobject_cast<QQuickWindow *>(rankingWindow.get());
+  rankingView->show();
+  application.processEvents();
+  const auto findControl = [](auto &&self, QQuickItem *item, const QString &name) -> QQuickItem * {
+    if (item->objectName() == name) return item;
+    for (auto *child : item->childItems())
+      if (auto *match = self(self, child, name)) return match;
+    return nullptr;
+  };
+  auto *more = findControl(findControl, rankingView->contentItem(), QStringLiteral("metricsShowMore-tracks"));
+  auto *preview = findControl(findControl, rankingView->contentItem(), QStringLiteral("metricsPreview-tracks"));
+  auto *rankingPopup = rankingWindow->findChild<QObject *>("metricsRankingPopup");
+  auto *rankingList = rankingWindow->findChild<QObject *>("metricsRankingList");
+  auto *rankingSearch = rankingWindow->findChild<QObject *>("metricsRankingSearch");
+  auto *metricsBar = rankingWindow->findChild<QQuickItem *>("metricsScrollBar");
+  if (!more || !preview || !rankingPopup || !rankingList || !rankingSearch || !metricsBar
+      || !more->property("visible").toBool() || qAbs(metricsBar->x() + metricsBar->width() - rankingView->width()) > 1
+      || metricsBar->property("thumbColor").value<QColor>() != QColor("#5088a7")) {
+    output << "Listening metrics must show the song accent and the scrollbar at the right edge. "
+           << "Controls: " << bool(more) << bool(preview) << bool(rankingPopup) << bool(rankingList)
+           << bool(rankingSearch) << bool(metricsBar) << ", right edge: "
+           << (metricsBar ? metricsBar->x() + metricsBar->width() : -1) << ", thumb: "
+           << (metricsBar ? metricsBar->property("thumbColor").value<QColor>().name() : QString()) << '\n';
+    return 1;
+  }
+  QMetaObject::invokeMethod(more, "clicked");
+  application.processEvents();
+  auto *rankingSurface = rankingPopup->property("background").value<QObject *>();
+  if (!rankingSurface || rankingSurface->property("backdrop").value<QObject *>()
+      != rankingWindow->property("searchBackdrop").value<QObject *>()) {
+    output << "The ranking must sample the page behind it instead of other window overlays.\n"; return 1;
+  }
+  rankingWindow->setProperty("searchTintColor", QColor("#53512d"));
+  application.processEvents();
+  if (rankingSurface->property("surfaceFill").value<QColor>().name() != QStringLiteral("#53512d")) {
+    output << "The ranking glass must follow the current search tint.\n"; return 1;
+  }
+  if (!rankingPopup->property("visible").toBool() || rankingList->property("count").toInt() != 14
+      || preview->property("count").toInt() != 5) {
+    output << "Show more must open the complete ranking without expanding the preview.\n"; return 1;
+  }
+  rankingSearch->setProperty("text", QStringLiteral("Song 13"));
+  application.processEvents();
+  if (rankingList->property("count").toInt() != 1 || preview->property("count").toInt() != 5) {
+    output << "Searching the complete ranking must leave the dashboard preview alone.\n"; return 1;
+  }
+  rankingView->close();
+  sync->setProperty("metricTrackCount", 1);
+  {
+    QQmlContext downloadsContext(engine.rootContext());
+    QQmlComponent playbackProbe(&engine);
+    playbackProbe.setData(R"(
+      import QtQuick
+      QtObject {
+        property var track: ({})
+        property int queuedCount: 0
+        property int startIndex: -1
+        function playCollection(tracks, index) { queuedCount = tracks.length; startIndex = index }
+      }
+    )", QUrl());
+    std::unique_ptr<QObject> probe(playbackProbe.create(&downloadsContext));
+    if (!probe) return 1;
+    QVariantList downloads;
+    for (int i = 0; i < 28; ++i)
+      downloads.append(QVariantMap{{"id", QString::number(i)}, {"type", "song"}});
+    const QVariantMap shelf{{"key", "downloads"}, {"title", "Recently downloaded"}, {"items", downloads.mid(0, 24)}};
+    downloadsContext.setContextProperty("NumaPlayback", probe.get());
+    downloadsContext.setContextProperty("NumaOffline", QVariantMap{
+      {"downloadedSongs", downloads}, {"homeSections", QVariantList{shelf}}});
+    QQmlComponent offlineHome(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Numa/app/qml/views/offline/OfflineHomeView.qml")));
+    std::unique_ptr<QObject> home(offlineHome.create(&downloadsContext));
+    if (!home) { output << offlineHome.errorString() << '\n'; return 1; }
+    QMetaObject::invokeMethod(home.get(), "playFrom",
+      Q_ARG(QVariant, QVariant(shelf)), Q_ARG(QVariant, downloads.at(12)));
+    if (probe->property("queuedCount").toInt() != 28 || probe->property("startIndex").toInt() != 12) {
+      output << "Starting a recent download must queue all downloaded songs from the selected index.\n";
+      return 1;
+    }
+  }
   const QString offlineCover = QStringLiteral("file:///downloaded-cover.png");
   engine.rootContext()->setContextProperty("NumaOffline", QVariantMap{
     {"songs", QVariantList{QVariantMap{{"id", "test"}, {"thumbnail", offlineCover}}}},
@@ -895,6 +1499,12 @@ int main(int argc, char *argv[]) {
   std::unique_ptr<QObject> offlineMetricsObject(offlineMetrics.create());
   if (!offlineMetricsObject) {
     for (const auto &error : offlineMetrics.errors()) output << error.toString() << '\n';
+    return 1;
+  }
+  const auto counts = offlineMetricsObject->property("counts").value<QJSValue>().toVariant().toMap();
+  if (counts.value("songs").toInt() != 1 || counts.value("metrics").toInt() != 1
+      || counts.value("downloads").toInt() != 0 || !counts.contains("playlists")) {
+    output << "Offline counts must include all sections, including empty ones.\n";
     return 1;
   }
   offlineMetricsObject->setProperty("filter", "metrics");
@@ -910,9 +1520,77 @@ int main(int argc, char *argv[]) {
     return 1;
   }
   engine.rootContext()->setContextProperty("NumaPlayback", QVariantMap{
-    {"crossfadeEnabled", false}, {"adaptiveMix", QVariantMap{{"mode", "standard"}}},
+    {"track", QVariantMap{{"id", ""}}}, {"playing", false}, {"loading", false},
+    {"audiblePosition", 0.0}, {"transitionPosition", 0.0},
+    {"slop", verdictObject}, {"audioEngine", QVariant::fromValue<QObject *>(nullptr)},
+    {"displayPosition", 0.0}, {"canGoPrevious", false}, {"canGoNext", false},
+    {"crossfadeActive", false}, {"crossfadeProgress", 0.0}, {"autoplayEnabled", false},
+    {"mixDuration", 0.0}, {"transitionTrack", QVariantMap{{"id", ""}}},
+    {"crossfadeEnabled", false}, {"adaptiveMix", QVariantMap{{"mode", "standard"}, {"mixStyle", ""}}},
     {"bestMixSorted", false}, {"bestMix", QVariantMap{{"error", ""}, {"busy", false},
       {"sorting", false}, {"downloading", false}, {"downloaded", 0}, {"completed", 0}, {"total", 0}}}});
+  QQmlComponent fullscreenFlightComponent(&engine);
+  fullscreenFlightComponent.setData(R"(
+    import QtQuick
+    import Numa
+    FullscreenPlayerForm {
+      width: 1200; height: 760
+      pane: ""; shownPane: ""
+      originRect: Qt.rect(180, 698, 44, 44)
+      originRadius: 8
+      open: false
+    }
+  )", QUrl());
+  std::unique_ptr<QObject> fullscreenFlight(fullscreenFlightComponent.create());
+  if (!fullscreenFlight) { output << fullscreenFlightComponent.errorString() << '\n'; return 1; }
+  const auto settleFullscreenFlight = [&](double target) {
+    QElapsedTimer timer;
+    timer.start();
+    while (fullscreenFlight->property("reveal").toDouble() != target && timer.elapsed() < 1500) {
+      application.processEvents();
+      QThread::msleep(8);
+    }
+    return fullscreenFlight->property("reveal").toDouble() == target;
+  };
+  fullscreenFlight->setProperty("open", true);
+  if (!settleFullscreenFlight(1) || !fullscreenFlight->property("canvasStageReached").toBool()) {
+    output << "Fullscreen must reach the stage where Canvas can play.\n";
+    return 1;
+  }
+  fullscreenFlight->setProperty("smoothViewportRestore", true);
+  fullscreenFlight->setProperty("height", 715);
+  if (fullscreenFlight->property("layoutHeight").toDouble() != 760) {
+    output << "Returning to a maximized window must keep the player layout steady on the resize frame.\n";
+    return 1;
+  }
+  QElapsedTimer viewportRestore;
+  viewportRestore.start();
+  while (fullscreenFlight->property("layoutHeight").toDouble() != 715 && viewportRestore.elapsed() < 600) {
+    application.processEvents();
+    QThread::msleep(8);
+  }
+  if (fullscreenFlight->property("layoutHeight").toDouble() != 715) {
+    output << "The fullscreen player layout must settle at the maximized window height.\n";
+    return 1;
+  }
+  fullscreenFlight->setProperty("open", false);
+  QElapsedTimer exitFlight;
+  exitFlight.start();
+  while (exitFlight.elapsed() < 125) { application.processEvents(); QThread::msleep(8); }
+  const double exitingReveal = fullscreenFlight->property("reveal").toDouble();
+  if (exitingReveal >= 1 || exitingReveal < 0.65 ||
+      !fullscreenFlight->property("canvasStageReached").toBool() || !settleFullscreenFlight(0)) {
+    output << "Fullscreen exit must ease out of the covering layout and keep Canvas mounted during the flight. "
+           << "Reveal at 125 ms: " << exitingReveal << '\n';
+    return 1;
+  }
+  auto *flightArtwork = qobject_cast<QQuickItem *>(fullscreenFlight->property("artwork").value<QObject *>());
+  auto *flightHolder = flightArtwork ? flightArtwork->parentItem() : nullptr;
+  if (!flightHolder || flightHolder->position() != QPointF(180, 698) || flightHolder->size() != QSizeF(44, 44) ||
+      flightArtwork->property("radius").toDouble() != 8 || fullscreenFlight->property("canvasStageReached").toBool()) {
+    output << "Fullscreen exit must arrive at the mini player artwork's bounds and radius.\n";
+    return 1;
+  }
   QQmlComponent queuePaneComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Numa/app/qml/components/player/FullscreenQueuePane.ui.qml")));
   std::unique_ptr<QObject> queuePane(queuePaneComponent.create());
   if (!queuePane) {
@@ -1022,7 +1700,7 @@ int main(int argc, char *argv[]) {
     {"thumbnail", "qrc:/qt/qml/Numa/app/qml/assets/lucide/list-music.svg"}});
   if (playlistArtwork->property("generated").toBool()) return 1;
   sync->setProperty("saved", false);
-  engine.rootContext()->setContextProperty("NumaLocal", QVariantMap{{"playlists", QVariantList{
+  engine.rootContext()->setContextProperty("NumaLocal", QVariantMap{{"busy", false}, {"playlists", QVariantList{
     QVariantMap{{"id", "local-playlist:existing"}, {"title", "Local list"}}}}});
   QQmlComponent localCollectionComponent(&engine);
   localCollectionComponent.setData("import QtQuick\nimport Numa\nCloudCollectionAction { media: ({id: 'local-playlist:existing', source: 'local', type: 'playlist', title: 'Local list'}) }", QUrl());
@@ -1035,12 +1713,12 @@ int main(int argc, char *argv[]) {
     output << "Existing local playlists must be marked as saved independently of cloud-library membership.\n";
     return 1;
   }
-  engine.rootContext()->setContextProperty("NumaLocal", QVariantMap{{"playlists", QVariantList{}}});
+  engine.rootContext()->setContextProperty("NumaLocal", QVariantMap{{"busy", false}, {"playlists", QVariantList{}}});
   if (localCollection->property("saved").toBool() || localLibraryButton->property("enabled").toBool()) {
     output << "Local collection state must update when the playlist leaves the device library.\n";
     return 1;
   }
-  engine.rootContext()->setContextProperty("NumaLocal", QVariantMap{{"songs", QVariantList{QVariantMap{{"id", "local:test"}}}}});
+  engine.rootContext()->setContextProperty("NumaLocal", QVariantMap{{"busy", false}, {"songs", QVariantList{QVariantMap{{"id", "local:test"}}}}});
   QQmlComponent localOptionsComponent(&engine);
   localOptionsComponent.setData(R"(
 import QtQuick
@@ -1153,7 +1831,7 @@ CollectionTrackRow {
   }
   QQmlContext deviceLibraryContext(engine.rootContext());
   deviceLibraryContext.setContextProperty("NumaSync", QVariantMap{{"revision", -1}});
-  deviceLibraryContext.setContextProperty("NumaHome", QVariantMap{{"sections", QVariantList{QVariantMap{
+  deviceLibraryContext.setContextProperty("NumaHome", QVariantMap{{"loading", false}, {"sections", QVariantList{QVariantMap{
     {"title", "Library"}, {"items", QVariantList{QVariantMap{{"id", "LM"}, {"type", "playlist"}},
       QVariantMap{{"id", "local-playlist:other-device"}, {"type", "playlist"}}}}}}}});
   QTemporaryDir deviceLibraryRoot;
@@ -1177,6 +1855,8 @@ CollectionTrackRow {
   playerContext.setContextProperty("NumaHome", volumeModel.get());
   auto playerAppearance = engine.rootContext()->contextProperty("NumaAppearance").toMap();
   playerAppearance.insert("showBitrate", false);
+  playerAppearance.insert("fullscreenPulse", false);
+  playerAppearance.insert("downloadedColor", "#31748f");
   playerContext.setContextProperty("NumaAppearance", playerAppearance);
   QVariantMap localTrack{{"id", "local:format-test"}, {"title", "Local song"}, {"artist", "Artist"}, {"codec", "flac"}};
   auto playerState = engine.rootContext()->contextProperty("NumaPlayback").toMap();
@@ -1198,6 +1878,8 @@ CollectionTrackRow {
   crystalContext.setContextProperty("NumaAppearance", crystalAppearance);
   auto crystalPlayback = playerState;
   crystalPlayback.insert("track", QVariantMap{{"id", "cover-red"}, {"thumbnail", firstCoverUrl.toString()}});
+  crystalPlayback.insert("shuffleEnabled", true);
+  crystalPlayback.insert("repeatMode", "one");
   crystalContext.setContextProperty("NumaPlayback", crystalPlayback);
   QQmlComponent crystalControls(&engine);
   crystalControls.setData(R"(
@@ -1209,21 +1891,52 @@ CollectionTrackRow {
       height: 160
       property color playbackAccentColor: dock.accentColor
       PlayerBar { id: dock; objectName: "crystalDock"; width: stage.width; backdrop: stage.contentItem }
+      QueuePanel {
+        compactMode: true
+        motionArtwork: false
+        backdrop: stage.contentItem
+        accentColor: dock.accentColor
+        Component.onCompleted: showCompactArtwork()
+      }
       ThemedScrollBar { objectName: "crystalScroll"; x: 1080; y: 70; height: 80; size: 0.5 }
       SettingsSelect { objectName: "crystalSettingsSelect"; y: 80; model: ["A", "B"] }
       SettingsComboBox { objectName: "crystalSettingsCombo"; x: 200; y: 80; model: ["A", "B"] }
       CollectionTrackRow { x: 400; y: 80; width: 600; track: NumaPlayback.track }
+      TrackRowSurface { objectName: "crystalTrackHighlight"; current: true }
     }
   )", QUrl());
   std::unique_ptr<QObject> crystalWindow(crystalControls.create(&crystalContext));
   if (!crystalWindow) { output << crystalControls.errorString() << '\n'; return 1; }
-  const auto findControl = [](auto &&self, QQuickItem *item, const QString &name) -> QQuickItem * {
-    if (item->objectName() == name) return item;
-    for (auto *child : item->childItems())
-      if (auto *match = self(self, child, name)) return match;
-    return nullptr;
-  };
   auto *crystalContent = qobject_cast<QQuickWindow *>(crystalWindow.get())->contentItem();
+  auto *trackHighlight = findControl(findControl, crystalContent, QStringLiteral("crystalTrackHighlight"));
+  const auto highlightFill = trackHighlight ? trackHighlight->property("fillColor").value<QColor>() : QColor();
+  const auto themeText = QColor(crystalAppearance.value("textColor").toString());
+  if (highlightFill.name() != themeText.name() || qAbs(highlightFill.alphaF() - 0.14) > 0.01) {
+    output << "The active Cristal track row must use the translucent text color.\n";
+    return 1;
+  }
+  QQmlComponent loadingShelfComponent(&engine);
+  loadingShelfComponent.setData(R"(
+    import Numa
+    ShelfView { width: 1000; presentation: "songlist"; loading: true; section: ({title: "Songs", items: []}) }
+  )", QUrl());
+  std::unique_ptr<QObject> loadingShelf(loadingShelfComponent.create(&crystalContext));
+  if (!loadingShelf) { output << loadingShelfComponent.errorString() << '\n'; return 1; }
+  auto *shelfRail = loadingShelf->findChild<QObject *>("shelfRail");
+  auto *shelfPlaceholder = loadingShelf->findChild<QObject *>("shelfLoadingPlaceholder");
+  if (!shelfRail || !shelfPlaceholder || !shelfPlaceholder->property("active").toBool()
+      || shelfRail->property("visible").toBool()) {
+    output << "A library shelf must show placeholders while waiting for its first songs.\n";
+    return 1;
+  }
+  shelfRail->setProperty("currentIndex", -1);
+  loadingShelf->setProperty("section", QVariantMap{{"title", "Songs"}, {"items", QVariantList{localTrack}}});
+  application.processEvents();
+  if (shelfRail->property("count").toInt() != 1 || !shelfRail->property("visible").toBool()
+      || shelfPlaceholder->property("visible").toBool() || shelfPlaceholder->property("active").toBool()) {
+    output << "Loaded library items must replace the shelf placeholders even without a selected item.\n";
+    return 1;
+  }
   auto *crystalDock = findControl(findControl, crystalContent, QStringLiteral("crystalDock"));
   auto *crystalPlay = findControl(findControl, crystalContent, QStringLiteral("miniPlayPauseButton"));
   auto *crystalFill = findControl(findControl, crystalContent, QStringLiteral("miniPlaybackFill"));
@@ -1244,15 +1957,28 @@ CollectionTrackRow {
     return 1;
   }
   const auto crystalAccent = [&] { return crystalDock->property("accentColor").value<QColor>(); };
+  const auto activeTransportFollowsCover = [&](const QString &name) {
+    auto *button = findControl(findControl, crystalContent, name);
+    auto *icon = button ? button->property("contentItem").value<QObject *>() : nullptr;
+    auto *background = button ? button->property("background").value<QObject *>() : nullptr;
+    if (!icon || !background || icon->property("color").value<QColor>() != crystalAccent()) return false;
+    const auto tint = background->property("color").value<QColor>();
+    return tint.red() == crystalAccent().red() && tint.green() == crystalAccent().green()
+        && tint.blue() == crystalAccent().blue() && tint.alpha() == 51;
+  };
   const auto allFollowCover = [&] {
     const auto *indicator = findControl(findControl, crystalContent, QStringLiteral("playingIndicatorBar"));
     return playBackground->property("color").value<QColor>() == crystalAccent()
         && crystalFill->property("baseColor").value<QColor>() == crystalAccent()
         && crystalScroll->property("thumbColor").value<QColor>() == crystalAccent()
+        && activeTransportFollowsCover(QStringLiteral("miniTransport-shuffle"))
+        && activeTransportFollowsCover(QStringLiteral("miniTransport-repeat"))
+        && activeTransportFollowsCover(QStringLiteral("coverTransport-shuffle"))
+        && activeTransportFollowsCover(QStringLiteral("coverTransport-repeat"))
         && indicator && indicator->property("color").value<QColor>() == crystalAccent();
   };
   if (crystalAccent().red() <= crystalAccent().blue() || !allFollowCover()) {
-    output << "Cristal must apply the song's cover color to play, progress and scrolling.\n";
+    output << "Cristal must apply the cover color to player controls, progress and scrolling.\n";
     return 1;
   }
   const auto lastAccent = crystalAccent();
@@ -1272,7 +1998,7 @@ CollectionTrackRow {
     QThread::msleep(5);
   }
   if (crystalAccent().blue() <= crystalAccent().red() || !allFollowCover()) {
-    output << "Cristal's play, progress, scroll and row indicator must follow the new cover together.\n";
+    output << "Cristal's controls, progress, scroll and row indicator must follow the new cover together.\n";
     return 1;
   }
   for (const QString theme : {QStringLiteral("rose_pine"), QStringLiteral("rose_pine_dawn")}) {
@@ -1431,6 +2157,15 @@ ApplicationWindow {
   };
   settleUpdate();
   const auto shortHeight = updatePrompt->property("height").toDouble();
+  updateModel->setProperty("releaseNotes", QStringLiteral(
+      "## Novedades\n[APK](https://example.com/Numa.apk)\n"
+      "## Android\n- Ajuste del reproductor móvil.\n"
+      "## Windows\n- Menús actualizados."));
+  settleUpdate();
+  if (updatePrompt->property("notes").toString() != QStringLiteral("- Menús actualizados.")) {
+    output << "The Windows update must show only Windows notes from a combined release.\n";
+    return 1;
+  }
   updateModel->setProperty("releaseNotes", QStringLiteral("- Menús actualizados.\n\n- Controles actualizados."));
   settleUpdate();
   QList<QQuickItem *> entries;

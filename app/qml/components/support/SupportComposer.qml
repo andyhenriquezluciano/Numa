@@ -134,10 +134,10 @@ Item {
                     font.family: "Inter"
                     font.pixelSize: 13
                     onTextEdited: NumaSupport.draftTitle = text
-                    background: Rectangle {
+                    background: RoundedSurfaceFrame {
                         radius: 10
-                        color: "#1b201c"
-                        border.color: titleField.activeFocus ? "#c4a7e7" : "#3a413b"
+                        fillColor: "#1b201c"
+                        border.color: titleField.activeFocus ? "#c4a7e7" : outlineColor
                     }
                 }
 
@@ -145,10 +145,10 @@ Item {
                     ScrollBar.vertical: ThemedScrollBar {}
                     Layout.fillWidth: true
                     Layout.preferredHeight: 150
-                    background: Rectangle {
+                    background: RoundedSurfaceFrame {
                         radius: 10
-                        color: "#1b201c"
-                        border.color: bodyField.activeFocus ? "#c4a7e7" : "#3a413b"
+                        fillColor: "#1b201c"
+                        border.color: bodyField.activeFocus ? "#c4a7e7" : outlineColor
                     }
 
                     TextArea {
@@ -215,13 +215,12 @@ Item {
                     }
                 }
 
-                Rectangle {
+                RoundedSurfaceFrame {
                     Layout.fillWidth: true
                     visible: root.showDiagnostics && NumaSupport.draftDiagnostics
                     implicitHeight: diagnosticsText.implicitHeight + 24
                     radius: 10
-                    color: "#141815"
-                    border.color: "#2a302b"
+                    fillColor: "#141815"
 
                     Text {
                         id: diagnosticsText

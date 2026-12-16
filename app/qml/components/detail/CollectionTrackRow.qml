@@ -66,7 +66,6 @@ ItemDelegate {
     signal artistRequested(var artist)
     signal playlistRequested(var playlist)
 
-    function tint(color, alpha) { return Qt.rgba(color.r, color.g, color.b, alpha); }
 
     height: showArtwork ? 60 : 54
     padding: 0
@@ -115,27 +114,13 @@ ItemDelegate {
         }
     }
 
-    background: RoundedSurfaceFrame {
-        radius: 10
-        softGlow: root.current || root.hovered || root.menuVisible || root.searchMatch
-        showBorder: softGlow || root.activeFocus
-        fillColor: NumaAppearance.rosePine ? (root.current || root.searchMatch ? NumaAppearance.highlightColor
-                 : NumaAppearance.theme === "rose_pine_dawn" ? (root.hovered || root.menuVisible ? "#ede8e4" : "transparent")
-                 : root.tint(NumaAppearance.textColor, (root.hovered || root.menuVisible) ? 0.08 : 0.0))
-                 : root.searchMatch ? root.tint(root.rowAccent, 0.3)
-                 : root.current ? root.tint(root.rowAccent, (root.hovered || root.menuVisible) ? 0.22 : 0.14)
-                 : (root.hovered || root.menuVisible) ? "#16ffffff" : "transparent"
-        border.color: NumaAppearance.rosePine ? (showBorder ? NumaAppearance.borderColor : "transparent")
-                    : root.searchMatch ? root.rowAccent
-                    : root.activeFocus ? root.rowAccentSoft
-                    : root.current ? root.tint(root.rowAccentSoft, (root.hovered || root.menuVisible) ? 0.52 : 0.34)
-                    : (root.hovered || root.menuVisible) ? "#32ffffff" : "transparent"
-        glowColor: root.current ? root.rowAccentSoft : "#ffffff"
-        Behavior on fillColor {
-            enabled: NumaAppearance.theme !== "rose_pine_dawn"
-            ColorAnimation { duration: 110 }
-        }
-        Behavior on border.color { ColorAnimation { duration: 110 } }
+    background: TrackRowSurface {
+        current: root.current
+        hovered: root.hovered || root.menuVisible
+        focused: root.activeFocus
+        searchMatch: root.searchMatch
+        accent: root.rowAccent
+        accentSoft: root.rowAccentSoft
     }
 
     Component.onCompleted: if (reveal) { opacity = 0; entrance.start(); }

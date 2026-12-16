@@ -30,11 +30,12 @@ FileFetch::FileFetch(QNetworkAccessManager *network, const QUrl &url, const QStr
       m_timeoutMs(timeoutMs) {}
 
 FileFetch::~FileFetch() {
-  m_done = true;
   abort();
 }
 
 void FileFetch::start() {
+  if (m_done || m_file)
+    return;
   if (!m_url.isValid() || (m_url.scheme() != QLatin1String("https") && m_url.scheme() != QLatin1String("http"))) {
     fail();
     return;
@@ -48,19 +49,24 @@ void FileFetch::start() {
   request.setTransferTimeout(m_timeoutMs);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
   m_reply = m_network->get(request);
-  connect(m_reply, &QNetworkReply::readyRead, this, [this] {
+  const auto drain = [this] {
     if (!m_reply)
-      return;
+      return false;
     const QByteArray bytes = m_reply->readAll();
+    if (bytes.size() > m_maxBytes - m_received || m_file->write(bytes) != bytes.size())
+      return false;
     m_received += bytes.size();
-    if (m_received > m_maxBytes || m_file->write(bytes) != bytes.size())
+    return true;
+  };
+  connect(m_reply, &QNetworkReply::readyRead, this, [this, drain] {
+    if (!drain())
       fail();
   });
-  connect(m_reply, &QNetworkReply::finished, this, [this] {
+  connect(m_reply, &QNetworkReply::finished, this, [this, drain] {
     if (!m_reply || m_done)
       return;
     const int status = m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const bool ok = m_reply->error() == QNetworkReply::NoError && status >= 200 && status < 300 && m_received > 0;
+    const bool ok = m_reply->error() == QNetworkReply::NoError && status >= 200 && status < 300 && drain() && m_received > 0;
     m_reply->deleteLater();
     m_reply = nullptr;
     if (!ok || !m_file->commit()) {
@@ -73,20 +79,22 @@ void FileFetch::start() {
 }
 
 void FileFetch::abort() {
+  m_done = true;
   if (m_reply) {
     m_reply->disconnect(this);
     m_reply->abort();
     m_reply->deleteLater();
     m_reply = nullptr;
   }
-  if (m_file && m_file->isOpen())
+  if (m_file && m_file->isOpen()) {
     m_file->cancelWriting();
+    m_file->commit();
+  }
 }
 
 void FileFetch::fail() {
-  abort();
   if (m_done)
     return;
-  m_done = true;
+  abort();
   emit finished(false);
 }

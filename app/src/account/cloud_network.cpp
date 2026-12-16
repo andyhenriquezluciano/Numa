@@ -21,7 +21,8 @@ void CloudLibrary::request(const QString &path, const QByteArray &method, const 
         request.setTransferTimeout(25000); request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         request.setRawHeader("Authorization", "Bearer " + token.toUtf8()); request.setHeader(QNetworkRequest::ContentTypeHeader, image ? "image/webp" : "application/json");
         const bool library = path == QLatin1String("/sync/library");
-        if (library && method == "GET" && self->m_serverRevision >= 0)
+        if (library && method == "GET" && self->m_serverRevision >= 0
+            && self->m_data.value("supportsMetricsReset").toBool())
             request.setRawHeader("If-None-Match", '"' + QByteArray::number(self->m_serverRevision) + '"');
         auto *reply = self->m_network.sendCustomRequest(request, method, body); self->m_reply = reply;
         auto bytes = std::make_shared<QByteArray>();
@@ -29,8 +30,10 @@ void CloudLibrary::request(const QString &path, const QByteArray &method, const 
         connect(reply, &QNetworkReply::finished, self, [self, generation, owner, reply, bytes, done, library, method] {
             reply->deleteLater(); if (!self || generation != self->m_generation || owner != self->m_owner) return;
             bytes->append(reply->readAll()); const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (library && method == "GET" && status == 304 && self->m_serverRevision >= 0) {
+            if (library && method == "GET" && status == 304 && self->m_serverRevision >= 0
+                && self->m_data.value("supportsMetricsReset").toBool()) {
                 done(QJsonDocument(QJsonObject{{"revision", self->m_serverRevision},
+                    {"metricsResetAt", self->m_data.value("metricsResetAt").toInteger()},
                     {"library", self->m_data.value("base").toObject()}}).toJson(QJsonDocument::Compact));
                 return;
             }
@@ -79,26 +82,55 @@ void CloudLibrary::synchronize() {
             else it = styles.erase(it);
         }
         sent.insert("coverStyles", styles);
-        if (sent == base && counters == m_data.value("acknowledged").toObject()) {
+        const auto resetId = m_data.value("pendingMetricsReset").toString();
+        if (resetId.isEmpty() && sent == base && counters == m_data.value("acknowledged").toObject()) {
             request("/sync/library", "GET", {}, [this, sent, counters](QByteArray bytes) {
                 const auto document = QJsonDocument::fromJson(bytes).object();
                 if (!document.value("library").isObject()) { fail(QStringLiteral("La respuesta de sincronizaci\u00f3n no es v\u00e1lida.")); return; }
-                finishSync(document.value("library").toObject(), sent, counters);
+                finishSync(document, sent, counters);
             }); return;
         }
         const auto seq = m_data.value("seq").toInteger() + 1; m_data.insert("seq", seq); if (!save()) return;
-        const QJsonObject body{{"client", m_client}, {"seq", seq}, {"base", base}, {"local", sent}, {"counters", counters}};
-        request("/sync/library", "POST", QJsonDocument(body).toJson(QJsonDocument::Compact), [this, sent, counters](QByteArray bytes) {
+        QJsonObject body{{"client", m_client}, {"seq", seq}, {"base", base}, {"local", sent},
+            {"counters", counters}, {"metricsResetAt", m_data.value("metricsResetAt").toInteger()}};
+        if (!resetId.isEmpty()) body.insert("resetMetrics", resetId);
+        request("/sync/library", "POST", QJsonDocument(body).toJson(QJsonDocument::Compact), [this, sent, counters, resetId](QByteArray bytes) {
             const auto result = QJsonDocument::fromJson(bytes).object();
             if (!result.value("library").isObject()) { fail(QStringLiteral("No se pudo validar la copia de la nube.")); return; }
-            finishSync(result.value("library").toObject(), sent, counters);
+            if (!resetId.isEmpty() && (result.value("resetApplied").toString() != resetId
+                    || result.value("metricsResetAt").toInteger() <= 0)) {
+                fail(tr("The service did not confirm the listening stats reset."));
+                return;
+            }
+            finishSync(result, sent, counters);
         });
     }
 }
-void CloudLibrary::finishSync(const QJsonObject &remote, const QJsonObject &sent, const QJsonObject &counters) {
-    const auto merged = cloud::reconcile(sent, m_data.value("local").toObject(), remote);
-    m_data.insert("local", cloud::withoutLocalPlaylists(cloud::addPending(merged, cloud::countersDelta(m_data.value("counters").toObject(), counters))));
-    m_data.insert("base", remote); m_data.insert("acknowledged", counters); if (!save()) return; ++m_revision; emit changed(); fetchCovers();
+void CloudLibrary::finishSync(const QJsonObject &response, const QJsonObject &sent, const QJsonObject &counters) {
+    const auto remote = response.value("library").toObject();
+    auto merged = cloud::reconcile(sent, m_data.value("local").toObject(), remote);
+    const auto resetAt = response.value("metricsResetAt").toInteger();
+    m_data.insert("supportsMetricsReset", response.contains("metricsResetAt"));
+    if (resetAt > m_data.value("metricsResetAt").toInteger()) {
+        // Keep the acknowledged cumulative clock and discard samples from before this device saw the reset.
+        m_data.insert("counters", counters);
+        m_data.insert("metricsResetAt", resetAt);
+        m_elapsed.restart();
+        m_heard = 0;
+        m_counted = false;
+    } else {
+        merged = cloud::addPending(merged, cloud::countersDelta(m_data.value("counters").toObject(), counters));
+    }
+    m_data.insert("local", cloud::withoutLocalPlaylists(merged));
+    m_data.insert("base", remote); m_data.insert("acknowledged", counters);
+    const auto resetId = response.value("resetApplied").toString();
+    const bool resetConfirmed = !resetId.isEmpty() && resetId == m_data.value("pendingMetricsReset").toString();
+    if (resetConfirmed) m_data.remove("pendingMetricsReset");
+    if (!save()) {
+        if (resetConfirmed) m_data.insert("pendingMetricsReset", resetId);
+        return;
+    }
+    ++m_revision; emit changed(); fetchCovers();
 }
 void CloudLibrary::fetchCovers() {
     const auto styles = m_data.value("local").toObject().value("coverStyles").toObject();

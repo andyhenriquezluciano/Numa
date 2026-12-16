@@ -21,7 +21,6 @@ import ".."
 import QtQuick
 import QtQuick.Controls
 
-// Same compact, neutral control as the mobile lyrics view.
 Row {
     id: bar
     property color accentColor: NumaAppearance.textColor
@@ -54,8 +53,9 @@ Row {
                 width: 34
                 height: 34
                 radius: 12
-                color: NumaAppearance.rosePine ? (bar.on || toggle.hovered || toggle.down ? NumaAppearance.highlightColor : NumaAppearance.overlayColor) : toggle.down ? "#30ffffff" : toggle.hovered ? "#24ffffff"
-                    : bar.on ? "#20ffffff" : "#10ffffff"
+                color: bar.on ? (toggle.down || toggle.hovered ? Qt.darker(bar.accentColor, 1.08) : bar.accentColor)
+                    : NumaAppearance.rosePine ? (toggle.hovered || toggle.down ? NumaAppearance.highlightColor : NumaAppearance.overlayColor)
+                    : toggle.down ? "#30ffffff" : toggle.hovered ? "#24ffffff" : "#10ffffff"
             }
         }
         contentItem: Item {
@@ -65,7 +65,7 @@ Row {
                 height: 18
                 visible: !bar.loading
                 name: "languages"
-                color: NumaAppearance.rosePine ? (bar.on ? NumaAppearance.accentColor : NumaAppearance.textColor) : bar.on ? "#f2ffffff" : "#99ffffff"
+                color: bar.on ? "#000000" : NumaAppearance.rosePine ? NumaAppearance.textColor : "#99ffffff"
             }
             Item {
                 anchors.centerIn: parent
@@ -79,7 +79,7 @@ Row {
                         ctx.clearRect(0, 0, width, height);
                         ctx.lineWidth = 1.5;
                         ctx.lineCap = "round";
-                        ctx.strokeStyle = NumaAppearance.textColor.toString();
+                        ctx.strokeStyle = "#000000";
                         ctx.beginPath();
                         ctx.arc(width / 2, height / 2, 6.5, -Math.PI / 2, Math.PI);
                         ctx.stroke();

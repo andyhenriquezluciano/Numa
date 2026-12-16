@@ -25,6 +25,7 @@
 #include <QTimer>
 #include <QNetworkAccessManager>
 #include <QPointer>
+#include <optional>
 
 class QNetworkReply;
 class KawarpBackground : public QQuickItem {
@@ -65,6 +66,12 @@ protected:
     QSGNode *updatePaintNode(QSGNode *node, UpdatePaintNodeData *) override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 private:
+    struct ArtworkRequest {
+        QByteArray data;
+        QString path;
+        quint64 generation;
+    };
+
     void prepare(QByteArray data, QString path, quint64 generation);
     void syncTimer();
     void tick();
@@ -74,10 +81,12 @@ private:
     QImage m_previous, m_next;
     QTimer m_timer;
     QElapsedTimer m_clock;
+    std::optional<ArtworkRequest> m_pendingArtwork;
     quint64 m_generation{0}, m_revision{0};
     double m_time{0}, m_speed{1.38}, m_currentSpeed{1.38};
     double m_intensity{0.92}, m_saturation{1.24}, m_brightness{1.0};
     float m_blend{1};
     bool m_running{false};
     bool m_throttled{false};
+    bool m_preparingArtwork{false};
 };

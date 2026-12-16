@@ -204,6 +204,8 @@ Item {
 
                     RoundedArtwork {
                         anchors.fill: parent
+                        loadViewport: rowItem.dragPreview ? null : rowItem.list
+                        showLoadingSkeleton: true
                         radius: 8
                         source: rowItem.modelData.thumbnail || ""
                         opacity: song.hovered ? 0.48 : 1
@@ -266,7 +268,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: (rowItem.modelData.artists || []).join(", ") || rowItem.modelData.artist
+                        text: (rowItem.modelData.artists || []).join(", ") || rowItem.modelData.artist || ""
                         color: panel.mutedText
                         font.family: "Inter"
                         font.pixelSize: 11

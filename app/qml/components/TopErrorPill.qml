@@ -50,7 +50,6 @@ Item {
         height: label.height + 20
         radius: height / 2
         fillColor: NumaAppearance.rosePine ? NumaAppearance.overlayColor : root.pillColor
-        border.color: NumaAppearance.rosePine ? NumaAppearance.accentColor : "#45ffffff"
         softGlow: true
 
         Text {

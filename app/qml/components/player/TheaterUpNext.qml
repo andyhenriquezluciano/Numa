@@ -83,12 +83,11 @@ Rectangle {
             Layout.topMargin: 8
         }
 
-        Rectangle {
+        RoundedSurfaceFrame {
             Layout.fillWidth: true
             Layout.preferredHeight: 58
             radius: 12
-            color: "#20ffffff"
-            border.color: "#30ffffff"
+            fillColor: "#20ffffff"
             RowLayout {
                 anchors.fill: parent
                 anchors.margins: 9
@@ -165,10 +164,10 @@ Rectangle {
                 Accessible.name: qsTr("Play %1").arg(modelData.title || "")
                 onClicked: NumaPlayback.playQueueIndex(index)
 
-                background: Rectangle {
+                background: RoundedSurfaceFrame {
                     radius: 10
-                    color: row.hovered ? "#20ffffff" : row.index === 0 ? "#12ffffff" : "transparent"
-                    border.color: row.activeFocus || row.index === 0 ? "#30ffffff" : "transparent"
+                    fillColor: row.hovered ? "#20ffffff" : row.index === 0 ? "#12ffffff" : "transparent"
+                    showBorder: row.activeFocus || row.index === 0
                 }
 
                 contentItem: RowLayout {
@@ -223,13 +222,11 @@ Rectangle {
             ScrollBar.vertical: ThemedScrollBar { policy: ScrollBar.AsNeeded }
         }
 
-        Rectangle {
+        RoundedSurfaceFrame {
             Layout.fillWidth: true
             Layout.preferredHeight: 54
             radius: 14
-            color: "#10ffffff"
-            border.color: "#1affffff"
-            border.width: NumaAppearance.controlBorderWidth
+            fillColor: "#10ffffff"
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 12

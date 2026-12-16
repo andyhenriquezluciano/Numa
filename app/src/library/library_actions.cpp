@@ -217,11 +217,11 @@ void LibraryActions::loadPlaylistTargets(const QVariantMap &track) {
   emit targetsChanged();
 }
 
-void LibraryActions::openPlaylistPicker(const QVariantMap &track, const QPointF &position) {
+void LibraryActions::openPlaylistPicker(const QVariantMap &track, const QPointF &position, bool loadCloudTargets) {
   if (trackIdOf(track).isEmpty())
     return;
   // Local songs pick from local playlists, which the picker reads itself.
-  if (!local::isLocalTrack(track))
+  if (loadCloudTargets && !local::isLocalTrack(track))
     loadPlaylistTargets(track);
   emit playlistPickerRequested(track, position);
 }

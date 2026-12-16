@@ -27,6 +27,8 @@ Item {
     property real tintOpacity: 0.38
     property bool refractionEnabled: true
     property bool liveBackdrop: true
+    property real backdropOpacity: 1
+    property real backdropBlurRadius: 24
     property int outlineWidth: NumaAppearance.borderWidth
     property bool opaqueInPerformanceMode: true
     readonly property color surfaceFill: opaqueInPerformanceMode && NumaAppearance.performanceMode
@@ -80,15 +82,16 @@ Item {
             Glass {
                 anchors.fill: parent
                 backdrop: root.backdrop
+                opacity: root.backdropOpacity
                 live: root.liveBackdrop
                 radius: root.radius
                 brightness: root.refractionEnabled ? -0.03 : 0
-                blurRadius: 24
+                blurRadius: root.backdropBlurRadius
                 bevelDepth: root.refractionEnabled && NumaAppearance.bordersEnabled ? Math.min(18, root.radius) : 0
                 refraction: root.refractionEnabled ? 0.22 : 0
                 chromaticAberration: 0.0
-                edgeHighlight: root.refractionEnabled && NumaAppearance.bordersEnabled ? 0.12 : 0
-                fresnel: root.refractionEnabled && NumaAppearance.bordersEnabled ? 0.2 : 0
+                edgeHighlight: 0
+                fresnel: 0
                 specular: 0
                 saturation: 0.25
             }
@@ -128,12 +131,6 @@ Item {
     RoundedSurfaceFrame {
         anchors.fill: parent
         radius: root.radius
-        softGlow: true
-        showBorder: true
-        fillColor: "transparent"
-        border.width: root.outlineWidth
-        border.color: (root.opaqueInPerformanceMode && NumaAppearance.performanceMode)
-            ? NumaAppearance.borderColor
-            : "#30ffffff"
+        outlineWidth: root.outlineWidth
     }
 }

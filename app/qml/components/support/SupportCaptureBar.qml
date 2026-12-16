@@ -24,7 +24,7 @@ import ".."
 
 // Floats over the app while the report popup is away. Hides itself before the
 // shot, so the picture shows the bug and not this bar. Say cheese, bug.
-Rectangle {
+RoundedSurfaceFrame {
     id: root
 
     property bool active: false
@@ -35,8 +35,7 @@ Rectangle {
     implicitWidth: row.implicitWidth + 16
     implicitHeight: 52
     radius: height / 2
-    color: "#e6141815"
-    border.color: "#55a28bc2"
+    fillColor: "#e6141815"
     // No fade-out: the capture happens right after this flips.
     visible: root.active
 

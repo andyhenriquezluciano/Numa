@@ -19,6 +19,7 @@
 
 import QtQuick
 import QtWebView
+import "../../components"
 
 // Spotify login for Canvas loops. The helper watches the cookie store, so this
 // page only has to look like a browser and get out of the way.
@@ -29,12 +30,12 @@ Item {
 
     anchors.fill: parent
 
-    Rectangle {
+    RoundedSurfaceFrame {
         id: navBar
         width: parent.width
         height: 48
-        color: "#16191e"
-        border.color: "#252a33"
+        fillColor: "#16191e"
+        outlineWidth: NumaAppearance.borderWidth
 
         Text {
             anchors.left: parent.left

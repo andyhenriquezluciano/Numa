@@ -24,6 +24,8 @@ class CloudLibrary final : public QObject {
     Q_PROPERTY(QString coverError READ coverError NOTIFY changed)
     Q_PROPERTY(int revision READ revision NOTIFY changed)
     Q_PROPERTY(QString lastSynced READ lastSynced NOTIFY changed)
+    Q_PROPERTY(bool canResetMetrics READ canResetMetrics NOTIFY changed)
+    Q_PROPERTY(bool metricsResetPending READ metricsResetPending NOTIFY changed)
 public:
     explicit CloudLibrary(NumaAccount *account, PlaybackController *playback, HomeController *home,
                           LibraryActions *actions, QObject *parent = nullptr);
@@ -33,6 +35,9 @@ public:
     bool busy() const { return m_busy; }
     QString coverError() const { return m_coverError; }
     int revision() const { return m_revision; }
+    bool canResetMetrics() const;
+    bool metricsResetPending() const;
+    Q_INVOKABLE void resetMetrics();
     Q_INVOKABLE QVariantMap listeningMetrics(int days = 0) const;
     Q_INVOKABLE QString metricArtistArtwork(const QString &name);
     Q_INVOKABLE void retry();
@@ -65,7 +70,7 @@ private:
     void updateAutomaticCover(const QVariantMap &track);
     void record(const QVariantMap &track, qint64 ms, bool listen);
     void synchronize();
-    void finishSync(const QJsonObject &remote, const QJsonObject &sent, const QJsonObject &counters);
+    void finishSync(const QJsonObject &response, const QJsonObject &sent, const QJsonObject &counters);
     void fetchCovers();
     bool recoverCover(const QString &digest) const;
     void request(const QString &path, const QByteArray &method, const QByteArray &body,

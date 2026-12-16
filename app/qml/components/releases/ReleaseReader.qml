@@ -170,7 +170,7 @@ ColumnLayout {
                 Repeater {
                     model: root.entry ? root.entry.sections : []
 
-                    delegate: Rectangle {
+                    delegate: RoundedSurfaceFrame {
                         id: panel
                         required property var modelData
                         required property int index
@@ -179,8 +179,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         implicitHeight: body.implicitHeight + 40
                         radius: 16
-                        color: "#0affffff"
-                        border.color: "#1cffffff"
+                        fillColor: "#0affffff"
                         opacity: 0
                         transform: Translate { id: slide; y: 18 }
 
@@ -348,11 +347,11 @@ ColumnLayout {
                 }
             }
         }
-        background: Rectangle {
+        background: RoundedSurfaceFrame {
             radius: 12
-            color: nav.down ? "#22ffffff" : nav.hovered && nav.enabled ? "#16ffffff" : "#0affffff"
-            border.color: nav.visualFocus ? "#d8c2f2" : "#1cffffff"
-            Behavior on color { ColorAnimation { duration: 120 } }
+            fillColor: nav.down ? "#22ffffff" : nav.hovered && nav.enabled ? "#16ffffff" : "#0affffff"
+            border.color: nav.visualFocus ? "#d8c2f2" : outlineColor
+            Behavior on fillColor { ColorAnimation { duration: 120 } }
         }
     }
 }

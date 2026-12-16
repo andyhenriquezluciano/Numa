@@ -24,7 +24,9 @@ RowLayout {
                ? qsTr("Exit full screen") : qsTr("Full screen")
         onClicked: {
             const window = root.Window.window;
-            if (window)
+            if (window && typeof window.toggleNativeFullscreen === "function")
+                window.toggleNativeFullscreen();
+            else if (window)
                 window.visibility === Window.FullScreen ? window.showNormal() : window.showFullScreen();
         }
     }

@@ -152,7 +152,9 @@ bool LocalStore::load() {
     if (playlist.id.isEmpty())
       continue;
     // A song removed from the library must not linger as a ghost row.
-    playlist.trackIds.removeIf([this](const QString &id) { return !tracks.contains(id); });
+    playlist.trackIds.removeIf([this](const QString &id) {
+      return id.isEmpty() || (isLocalTrackId(id) && !tracks.contains(id));
+    });
     playlists.append(playlist);
   }
   return true;
@@ -243,20 +245,24 @@ QVariantMap playlistToVariant(const PlaylistRecord &playlist, const LocalStore &
   };
 }
 
-QVariantMap playlistDetail(const PlaylistRecord &playlist, const LocalStore &store) {
+QVariantMap playlistDetail(const PlaylistRecord &playlist, const LocalStore &store,
+                           const std::function<QVariantMap(const QString &)> &downloadedTrack) {
   QVariantMap detail = playlistToVariant(playlist, store);
   QVariantList rows;
   double total = 0;
   for (const QString &id : playlist.trackIds) {
     const auto it = store.tracks.constFind(id);
-    if (it == store.tracks.cend())
-      continue;
-    QVariantMap row = trackToVariant(it.value());
+    QVariantMap row = it != store.tracks.cend() ? trackToVariant(it.value())
+        : downloadedTrack ? downloadedTrack(id) : QVariantMap{};
+    if (row.isEmpty()) {
+      row = {{"id", id}, {"type", "song"}, {"title", QObject::tr("Download unavailable")},
+             {"unplayable", true}, {"missing", true}};
+    }
     // The picker and menus tell playlist rows apart by their position, so the
     // owning playlist travels with each row.
     row.insert(QStringLiteral("localPlaylistId"), playlist.id);
     rows.append(row);
-    total += it->durationSeconds;
+    total += row.value(QStringLiteral("durationSeconds")).toDouble();
   }
   detail.insert(QStringLiteral("kind"), QStringLiteral("playlist"));
   detail.insert(QStringLiteral("author"), QObject::tr("You"));

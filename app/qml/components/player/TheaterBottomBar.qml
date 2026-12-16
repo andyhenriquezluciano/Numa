@@ -257,10 +257,10 @@ Item {
                 ToolTip.text: qsTr("Video quality")
                 onClicked: qualityMenu.visible ? qualityMenu.close() : qualityMenu.open()
 
-                background: Rectangle {
+                background: RoundedSurfaceFrame {
                     radius: 18
-                    color: NumaAppearance.rosePine ? (qualityButton.hovered || qualityMenu.visible ? NumaAppearance.highlightColor : NumaAppearance.overlayColor) : qualityButton.hovered || qualityMenu.visible ? "#1fffffff" : "#0fffffff"
-                    border.color: qualityButton.activeFocus ? root.accentColor : "#14ffffff"
+                    fillColor: NumaAppearance.rosePine ? (qualityButton.hovered || qualityMenu.visible ? NumaAppearance.highlightColor : NumaAppearance.overlayColor) : qualityButton.hovered || qualityMenu.visible ? "#1fffffff" : "#0fffffff"
+                    border.color: qualityButton.activeFocus ? root.accentColor : outlineColor
                 }
 
                 contentItem: Label {
@@ -300,13 +300,11 @@ Item {
                         radius: 14
                         backdrop: root.videoBackdrop
 
-                        Rectangle {
+                        RoundedSurfaceFrame {
                             anchors.fill: parent
                             anchors.margins: 1
                             radius: 13
-                            color: "transparent"
-                            border.color: "#12ffffff"
-                            border.width: 1
+                            fillColor: "transparent"
                             antialiasing: true
                         }
 

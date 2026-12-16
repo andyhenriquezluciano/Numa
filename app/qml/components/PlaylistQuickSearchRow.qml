@@ -9,20 +9,34 @@ import QtQuick.Layouts
 import "."
 import "home"
 
-Rectangle {
+Item {
     id: row
 
     required property var controller
     required property var modelData
     required property int index
+    property Item artworkViewport: null
 
-    width: ListView.view ? ListView.view.width : 0
     height: 48
-    radius: 7
-    color: index === controller.activeIndex ? "#1effffff"
-        : rowMouse.containsMouse ? "#0dffffff" : "transparent"
-    border.color: index === controller.activeIndex ? "#30ffffff" : "transparent"
-    border.width: 1
+    readonly property bool highlighted: controller.showKeyboardHighlight
+        ? index === controller.activeIndex : rowMouse.containsMouse
+
+    RoundedSurfaceFrame {
+        anchors.fill: parent
+        radius: 10
+        softGlow: row.highlighted
+        showBorder: row.highlighted
+        fillColor: !row.highlighted ? "transparent"
+            : NumaAppearance.theme === "rose_pine_dawn" ? "#ede8e4"
+            : NumaAppearance.rosePine
+                ? Qt.rgba(NumaAppearance.textColor.r, NumaAppearance.textColor.g, NumaAppearance.textColor.b, 0.08)
+                : "#16ffffff"
+        Behavior on fillColor {
+            enabled: NumaAppearance.theme !== "rose_pine_dawn"
+            ColorAnimation { duration: 110 }
+        }
+        Behavior on border.color { ColorAnimation { duration: 110 } }
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -35,6 +49,8 @@ Rectangle {
             Layout.preferredHeight: 32
             RoundedArtwork {
                 anchors.fill: parent
+                loadViewport: row.artworkViewport
+                showLoadingSkeleton: true
                 radius: 5
                 source: row.modelData.artwork || ""
                 visible: Boolean(row.modelData.artwork)
@@ -42,14 +58,14 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 radius: 5
-                color: "#1a221d"
+                color: NumaAppearance.surfaceColor
                 visible: !row.modelData.artwork
                 LucideIcon {
                     anchors.centerIn: parent
                     width: 16
                     height: 16
                     name: "music-2"
-                    color: row.index === row.controller.activeIndex ? "#e3e9e4" : "#9ca7a0"
+                    color: NumaAppearance.mutedColor
                 }
             }
         }
@@ -60,7 +76,7 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: row.modelData.title || ""
-                color: row.index === row.controller.activeIndex ? "#ffffff" : "#f0f3f0"
+                color: NumaAppearance.textColor
                 font.family: "Inter"
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
@@ -69,7 +85,7 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: row.modelData.subtitle || ""
-                color: row.index === row.controller.activeIndex ? "#b0bcb2" : "#838f85"
+                color: NumaAppearance.mutedColor
                 font.family: "Inter"
                 font.pixelSize: 11
                 elide: Text.ElideRight
@@ -79,7 +95,7 @@ Rectangle {
 
         Text {
             text: String(row.modelData.index + 1)
-            color: row.index === row.controller.activeIndex ? "#adb8af" : "#69746c"
+            color: NumaAppearance.mutedColor
             font.family: "Inter"
             font.pixelSize: 11
             font.weight: Font.Medium
@@ -91,10 +107,7 @@ Rectangle {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onEntered: {
-            row.controller.activeIndex = row.index;
-            row.controller.notifyMatchFocus();
-        }
+        onPositionChanged: row.controller.showKeyboardHighlight = false
         onClicked: {
             row.controller.close();
             row.controller.trackSelected(row.modelData.track, row.modelData.index);

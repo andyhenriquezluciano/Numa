@@ -105,7 +105,7 @@ Column {
                     width: 14
                     height: 14
                     name: "search"
-                    color: NumaAppearance.mutedColor
+                    color: filterField.activeFocus ? NumaAppearance.textColor : NumaAppearance.mutedColor
                 }
 
                 TextField {
@@ -131,16 +131,23 @@ Column {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 24
                     height: 24
+                    padding: 0
+                    hoverEnabled: true
                     visible: filterField.text.length > 0
                     Accessible.name: qsTr("Clear filter")
                     onClicked: filterField.clear()
                     background: Rectangle {
-                        radius: 12
+                        radius: 8
                         color: clearButton.hovered || clearButton.activeFocus ? "#20ffffff" : "transparent"
                     }
-                    contentItem: LucideIcon {
-                        name: "x"
-                        color: NumaAppearance.textColor
+                    contentItem: Item {
+                        LucideIcon {
+                            anchors.centerIn: parent
+                            width: 16
+                            height: 16
+                            name: "x"
+                            color: NumaAppearance.textColor
+                        }
                     }
                 }
             }

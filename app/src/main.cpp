@@ -272,7 +272,7 @@ int main(int argc, char *argv[]) {
   DocsLibrary docs;
   // The manual answers back, which is more than most manuals manage.
   DocsEmbedder docsEmbedder(DocsEmbedder::defaultProgram(), DocsEmbedder::defaultModels());
-  DocsAssistant docsAssistant(&docs, &docsEmbedder, BertTokenizer());
+  DocsAssistant docsAssistant(&docs, &docsEmbedder);
   SystemMediaBridge systemMedia;
   YouTubeProvider youtubeProvider;
   AuthManager authManager(&youtubeProvider);
@@ -292,10 +292,11 @@ int main(int argc, char *argv[]) {
   QObject::connect(&uiLanguage, &UiLanguage::languageChanged, albumController.get(), syncAlbumLanguage);
   syncAlbumLanguage();
   // Songs and playlists that live on disk instead of YouTube Music: no buffering, no ads, no excuses.
-  LocalLibrary localLibrary;
   // Declared before the controllers that read them, so they outlive those controllers.
   ConnectivityMonitor connectivity;
   DownloadManager downloads(&youtubeProvider, &authManager);
+  LocalLibrary localLibrary;
+  localLibrary.setDownloads(&downloads);
   downloads.setConnectivity(&connectivity);
   downloads.setAnimatedArtworkService(&animatedArtwork);
   OfflineLibrary offlineLibrary(&downloads, &localLibrary, &connectivity);

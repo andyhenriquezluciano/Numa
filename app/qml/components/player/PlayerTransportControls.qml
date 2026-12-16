@@ -37,7 +37,7 @@ RowLayout {
         Button {
             id: transportButton
             HandCursor {}
-            objectName: mainButton ? "miniPlayPauseButton" : ""
+            objectName: mainButton ? "miniPlayPauseButton" : modeButton ? "miniTransport-" + modelData : ""
 
             required property string modelData
             readonly property bool modeButton: modelData === "shuffle" || modelData === "repeat"
@@ -130,8 +130,11 @@ RowLayout {
                     }
                     if (bar.lightTheme)
                         return transportButton.modeActive || transportButton.hovered || transportButton.down ? NumaAppearance.highlightColor : "transparent";
-                    if (transportButton.modeActive)
-                        return transportButton.hovered ? "#3dffffff" : "#2effffff";
+                    if (transportButton.modeActive) {
+                        if (NumaAppearance.rosePine)
+                            return NumaAppearance.highlightColor;
+                        return bar.tint(bar.accentColor, transportButton.hovered || transportButton.down ? 0.30 : 0.20);
+                    }
                     if (transportButton.hovered && transportButton.enabled)
                         return "#1fffffff";
                     return "transparent";
@@ -151,7 +154,7 @@ RowLayout {
                         return "#6b6f68";
 
                     if (transportButton.modeActive)
-                        return bar.lightTheme ? bar.accentColor : "#ffffff";
+                        return bar.accentColor;
 
                     return bar.controlColor;
                 }

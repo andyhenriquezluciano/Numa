@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Numa
+import ".."
 
 ColumnLayout {
     id: root
@@ -30,11 +31,10 @@ ColumnLayout {
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
-        background: Rectangle {
+        background: RoundedSurfaceFrame {
             radius: height / 2
-            color: button.primary ? root.accent : button.down ? "#25ffffff" : button.hovered ? "#18ffffff" : "#0cffffff"
-            border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : button.primary ? "transparent" : "#25ffffff"
-            border.width: NumaAppearance.controlBorderWidth
+            fillColor: button.primary ? root.accent : button.down ? "#25ffffff" : button.hovered ? "#18ffffff" : "#0cffffff"
+            showBorder: !button.primary
         }
     }
 
@@ -103,7 +103,11 @@ ColumnLayout {
                 }
                 onAccepted: if (text.length === 6) root.party.join(text)
                 implicitHeight: 44
-                background: Rectangle { radius: 12; color: "#0cffffff"; border.width: NumaAppearance.controlBorderWidth; border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : roomCode.activeFocus ? root.accent : "#25ffffff" }
+                background: RoundedSurfaceFrame {
+                    radius: 12
+                    fillColor: "#0cffffff"
+                    border.color: roomCode.activeFocus ? root.accent : outlineColor
+                }
             }
             PartyButton { text: qsTr("Join"); enabled: roomCode.text.length === 6; onClicked: root.party.join(roomCode.text) }
         }
@@ -112,13 +116,11 @@ ColumnLayout {
         visible: root.active
         Layout.fillWidth: true
         spacing: 18
-        Rectangle {
+        RoundedSurfaceFrame {
             Layout.fillWidth: true
             implicitHeight: 112
             radius: 16
-            color: NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#0cffffff"
-            border.color: NumaAppearance.rosePine ? NumaAppearance.borderColor : "#18ffffff"
-            border.width: NumaAppearance.controlBorderWidth
+            fillColor: NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#0cffffff"
             ColumnLayout {
                 anchors.centerIn: parent
                 spacing: 8

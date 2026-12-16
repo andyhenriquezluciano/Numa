@@ -27,18 +27,19 @@ Menu {
     id: root
 
     property var track: ({})
-    // Songs from this computer can only join playlists on this computer.
     readonly property bool localTrack: String(root.track.id || "").indexOf("local:") === 0
+    readonly property bool cloudAllowed: !localTrack && NumaAuth.isSignedIn && !NumaNetwork.offline
     property var localTargets: []
-    readonly property var targets: root.localTrack ? root.localTargets : NumaLibrary.playlistTargets
-    readonly property string status: root.localTrack
+    readonly property var targets: (cloudAllowed ? Array.from(NumaLibrary.playlistTargets) : []).concat(localTargets)
+    readonly property string status: !cloudAllowed
         ? (root.localTargets.length === 0 ? qsTr("No local playlists yet") : "")
-        : NumaLibrary.targetsLoading ? qsTr("Loading playlists…")
-        : NumaLibrary.targetsError || (NumaLibrary.playlistTargets.length === 0 ? qsTr("No editable playlists yet") : "")
+        : localTargets.length === 0 && NumaLibrary.targetsLoading ? qsTr("Loading playlists…")
+        : localTargets.length === 0 ? NumaLibrary.targetsError || (targets.length === 0 ? qsTr("No editable playlists yet") : "") : ""
 
     function openFor(track, position) {
         root.track = track;
-        root.localTargets = root.localTrack ? NumaLocal.targetsFor(track.id) : [];
+        root.localTargets = root.localTrack || NumaDownloads.isDownloaded(track.id)
+            ? Array.from(NumaLocal.targetsFor(track.id)) : [];
         root.popup(position.x, position.y);
     }
 
@@ -78,7 +79,6 @@ Menu {
             softGlow: entry.highlighted
             showBorder: entry.highlighted
             fillColor: entry.highlighted ? "#16ffffff" : "transparent"
-            border.color: entry.highlighted ? "#32ffffff" : "transparent"
             Behavior on fillColor { ColorAnimation { duration: Motion.fast } }
         }
         contentItem: Item {
@@ -109,7 +109,7 @@ Menu {
 
     Entry {
         text: qsTr("New playlist…")
-        enabled: root.localTrack || !NumaLibrary.saving
+        enabled: !root.cloudAllowed || !NumaLibrary.saving
         onTriggered: newPlaylistDialog.createObject(Overlay.overlay, {track: root.track}).open()
     }
     MenuSeparator {
@@ -128,8 +128,8 @@ Menu {
             required property var modelData
             text: modelData.containsTrack ? qsTr("%1 · added").arg(root.targetTitle(modelData)) : root.targetTitle(modelData)
             sourceLabel: root.targetIsLocal(modelData) ? qsTr("Local") : "YouTube Music"
-            enabled: !modelData.containsTrack && (root.localTrack || !NumaLibrary.saving)
-            onTriggered: root.localTrack
+            enabled: !modelData.containsTrack && (root.targetIsLocal(modelData) || !NumaLibrary.saving)
+            onTriggered: root.targetIsLocal(modelData)
                 ? NumaLocal.addTrackToPlaylist(modelData.id, root.track.id)
                 : NumaLibrary.addToPlaylist(root.track, modelData.id, modelData.title)
         }

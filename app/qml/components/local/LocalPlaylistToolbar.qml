@@ -143,11 +143,10 @@ Flow {
                     NumaLocal.renamePlaylist(root.playlistId, text);
                     renamePopup.close();
                 }
-                background: Rectangle {
+                background: RoundedSurfaceFrame {
                     radius: 10
-                    color: NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#18ffffff"
-                    border.color: NumaAppearance.rosePine ? (nameField.activeFocus ? NumaAppearance.accentColor : "transparent")
-                        : nameField.activeFocus ? "#50ffffff" : "#20ffffff"
+                    fillColor: NumaAppearance.rosePine ? NumaAppearance.overlayColor : "#18ffffff"
+                    border.color: nameField.activeFocus ? NumaAppearance.accentColor : outlineColor
                 }
             }
         }

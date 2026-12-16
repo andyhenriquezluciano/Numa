@@ -24,13 +24,12 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Queue load failure with a retry action.
-Rectangle {
+RoundedSurfaceFrame {
     Layout.fillWidth: true
     visible: Boolean(NumaPlayback.queueError)
     implicitHeight: errorColumn.implicitHeight + 20
     radius: 12
-    color: "#3a1f1c"
-    border.color: "#5e2f2a"
+    fillColor: "#3a1f1c"
 
     ColumnLayout {
         id: errorColumn

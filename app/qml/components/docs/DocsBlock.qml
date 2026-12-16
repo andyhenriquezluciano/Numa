@@ -20,6 +20,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import ".."
 
 // One paragraph, list, subheading, or code block of a page.
 ColumnLayout {
@@ -136,13 +137,12 @@ ColumnLayout {
         }
     }
 
-    Rectangle {
+    RoundedSurfaceFrame {
         Layout.fillWidth: true
         visible: root.kind === "code"
         implicitHeight: codeText.implicitHeight + 24
         radius: 10
-        color: "#181d1a"
-        border.color: "#354039"
+        fillColor: "#181d1a"
 
         Text {
             id: codeText

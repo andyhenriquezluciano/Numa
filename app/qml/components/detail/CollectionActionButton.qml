@@ -33,7 +33,7 @@ Button {
             radius: 10
             softGlow: true
             showBorder: true
-            border.color: control.activeFocus ? control.accentColor : control.hovered ? "#45ffffff" : "#30ffffff"
+            border.color: control.activeFocus ? control.accentColor : outlineColor
             fillColor: "transparent"
         }
     }
