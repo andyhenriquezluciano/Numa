@@ -176,12 +176,12 @@ Cada participante usa su propia conexión y sesión de YouTube Music. La latenci
 
 ## Descargar
 
-Los instalables están en [GitHub Releases](https://github.com/andyhenriquezluciano/Numa/releases).
+Los instalables están en la [última versión de NÜMA](https://github.com/andyhenriquezluciano/Numa/releases/latest).
 
 | Plataforma | Descarga | Requisitos |
 | --- | --- | --- |
-| **Android 2.9** | [Numa-2.9.apk](https://github.com/andyhenriquezluciano/Numa/releases/download/v2.9/Numa-2.9.apk) | Android 12 o posterior, ARM64 |
-| **Windows 2.9.2** | [Numa-Setup-2.9.2-Windows.exe](https://github.com/andyhenriquezluciano/Numa/releases/download/v2.9.2/Numa-Setup-2.9.2-Windows.exe) | Windows x64 |
+| **Android** | Busca el instalador `.apk` en la última versión | Android 12 o posterior, ARM64 |
+| **Windows** | Busca el instalador `.exe` en la última versión | Windows x64 |
 
 ## Licencia
 
