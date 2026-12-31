@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import dev.sfg.numa.mobile.download.DownloadBatchProgress
 import dev.sfg.numa.mobile.download.DownloadItem
 import dev.sfg.numa.mobile.download.DownloadStatus
 import dev.sfg.numa.mobile.model.CatalogItem
@@ -54,16 +55,34 @@ private fun LazyListScope.emptyShelf(
     item { LibraryEmpty(icon, title, message, onBrowse?.let { uiText("Browse new releases", "Explorar novedades") }, onBrowse ?: {}) }
 }
 
-internal fun LazyListScope.downloadsList(
-    downloads: List<DownloadItem>,
-    totalBytesUsed: Long,
-    onPlay: (Track) -> Unit,
-    onRemoveDownload: (String) -> Unit,
-) {
-    val completed = downloads.filter { it.status == DownloadStatus.COMPLETED }
-    val active = downloads.filter(DownloadItem::isDownloading)
-    val failed = downloads.filter { it.status == DownloadStatus.FAILED }
+internal class DownloadSections(downloads: List<DownloadItem>) {
+    val completed = mutableListOf<DownloadItem>()
+    val active = mutableListOf<DownloadItem>()
+    val failed = mutableListOf<DownloadItem>()
 
+    init {
+        for (item in downloads) when {
+            item.isFinished -> completed.add(item)
+            item.isDownloading -> active.add(item)
+            item.status == DownloadStatus.FAILED -> failed.add(item)
+        }
+    }
+
+    fun playCompleted(index: Int, onPlay: (List<Track>, Int) -> Unit) {
+        if (index in completed.indices) onPlay(completed.map(DownloadItem::track), index)
+    }
+}
+
+internal fun LazyListScope.downloadsList(
+    sections: DownloadSections,
+    totalBytesUsed: Long,
+    onPlay: (List<Track>, Int) -> Unit,
+    onRemoveDownload: (String) -> Unit,
+    batch: DownloadBatchProgress? = null,
+) {
+    val active = sections.active
+    val completed = sections.completed
+    val failed = sections.failed
     if (active.isEmpty() && completed.isEmpty() && failed.isEmpty()) {
         emptyShelf(
             Icons.Rounded.Download,
@@ -76,10 +95,16 @@ internal fun LazyListScope.downloadsList(
 
     if (active.isNotEmpty()) {
         item {
-            val label = if (active.all { it.status == DownloadStatus.WAITING_FOR_WIFI })
-                uiText("Waiting for Wi-Fi", "En espera de Wi-Fi")
-            else uiText("Downloading", "Descargando")
-            LibraryLabel("$label (${active.size})")
+            val label = when {
+                active.all { it.status == DownloadStatus.WAITING_FOR_WIFI } ->
+                    uiText("Waiting for Wi-Fi", "En espera de Wi-Fi") + " (" + active.size + ")"
+                batch != null -> uiText(
+                    "${batch.completed} of ${batch.total} songs downloaded",
+                    "${batch.completed} de ${batch.total} canciones descargadas",
+                )
+                else -> uiText("Downloading", "Descargando") + " (" + active.size + ")"
+            }
+            LibraryLabel(label)
         }
         itemsIndexed(active, key = { _, it -> "active_${it.track.id}" }) { index, item ->
             DownloadingRow(
@@ -91,12 +116,17 @@ internal fun LazyListScope.downloadsList(
     }
 
     if (completed.isNotEmpty()) {
-        item { LibraryLabel(uiText("Downloaded (${completed.size}) \u00b7 ${formatStorageSize(totalBytesUsed)} used", "Descargadas (${completed.size}) · ${formatStorageSize(totalBytesUsed)} utilizados")) }
+        item {
+            val count = uiText("Downloaded (${completed.size})", "Descargadas (${completed.size})")
+            val used = formatStorageSize(totalBytesUsed)
+            LibraryLabel(if (batch != null) count else uiText("$count · $used used", "$count · $used utilizados"))
+        }
         itemsIndexed(completed, key = { _, it -> "completed_${it.track.id}" }) { index, item ->
             DownloadedTrackRow(
-                modifier = Modifier.animateItem().panelSegment(index == 0, index == completed.lastIndex),
+                modifier = Modifier.animateItem().panelSegment(index == 0, index == completed.lastIndex)
+                    .then(if (batch != null) Modifier.riseIn(cascadeOnScroll = true) else Modifier),
                 item = item,
-                onPlay = { onPlay(item.track) },
+                onPlay = { sections.playCompleted(index, onPlay) },
                 onDelete = { onRemoveDownload(item.track.id) },
             )
         }

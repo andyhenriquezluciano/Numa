@@ -38,9 +38,12 @@ import androidx.compose.foundation.lazy.LazyRow as FoundationLazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll as foundationVerticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
@@ -66,6 +69,8 @@ object NumaScrollPhysics {
     val overscrollFactory: OverscrollFactory = NumaOverscrollFactory
 }
 
+internal val LocalScrollingLazyContent = staticCompositionLocalOf<() -> Boolean> { { false } }
+
 @Composable
 fun NumaLazyColumn(
     modifier: Modifier = Modifier,
@@ -78,17 +83,21 @@ fun NumaLazyColumn(
     userScrollEnabled: Boolean = true,
     content: LazyListScope.() -> Unit,
 ) {
-    FoundationLazyColumn(
-        modifier = modifier,
-        state = state,
-        contentPadding = contentPadding,
-        reverseLayout = reverseLayout,
-        verticalArrangement = verticalArrangement,
-        horizontalAlignment = horizontalAlignment,
-        flingBehavior = NumaScrollPhysics.flingBehavior,
-        userScrollEnabled = userScrollEnabled,
-        content = content,
-    )
+    val parentScrolling = LocalScrollingLazyContent.current
+    val scrolling = remember(state, parentScrolling) { { state.isScrollInProgress || parentScrolling() } }
+    CompositionLocalProvider(LocalScrollingLazyContent provides scrolling) {
+        FoundationLazyColumn(
+            modifier = modifier,
+            state = state,
+            contentPadding = contentPadding,
+            reverseLayout = reverseLayout,
+            verticalArrangement = verticalArrangement,
+            horizontalAlignment = horizontalAlignment,
+            flingBehavior = NumaScrollPhysics.flingBehavior,
+            userScrollEnabled = userScrollEnabled,
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -103,17 +112,21 @@ fun NumaLazyRow(
     userScrollEnabled: Boolean = true,
     content: LazyListScope.() -> Unit,
 ) {
-    FoundationLazyRow(
-        modifier = modifier,
-        state = state,
-        contentPadding = contentPadding,
-        reverseLayout = reverseLayout,
-        horizontalArrangement = horizontalArrangement,
-        verticalAlignment = verticalAlignment,
-        flingBehavior = NumaScrollPhysics.flingBehavior,
-        userScrollEnabled = userScrollEnabled,
-        content = content,
-    )
+    val parentScrolling = LocalScrollingLazyContent.current
+    val scrolling = remember(state, parentScrolling) { { state.isScrollInProgress || parentScrolling() } }
+    CompositionLocalProvider(LocalScrollingLazyContent provides scrolling) {
+        FoundationLazyRow(
+            modifier = modifier,
+            state = state,
+            contentPadding = contentPadding,
+            reverseLayout = reverseLayout,
+            horizontalArrangement = horizontalArrangement,
+            verticalAlignment = verticalAlignment,
+            flingBehavior = NumaScrollPhysics.flingBehavior,
+            userScrollEnabled = userScrollEnabled,
+            content = content,
+        )
+    }
 }
 
 fun Modifier.numaVerticalScroll(

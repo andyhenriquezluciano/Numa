@@ -67,6 +67,7 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
     private val local = LocalPlaybackController(application, viewModelScope)
     val videoPlayer: StateFlow<androidx.media3.common.Player?> = local.player
     private val nowPlaying = NowPlayingMetadata(graph, viewModelScope, local)
+    internal val nowPlayingArtwork = nowPlaying.artwork
     val musicVideo: StateFlow<MusicVideoState> =
         combine(nowPlaying.musicVideo, graph.streams.videoQuality, graph.settings.settings) { state, quality, settings ->
             val current = quality?.takeIf { it.videoId == state.videoId }
@@ -130,6 +131,9 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
     val artistImages: StateFlow<ArtistImages?> = details.artistImages
     val library: StateFlow<LibrarySnapshot> = graph.library.library
     val libraryLoading = graph.library.loading
+    internal val localMetrics = graph.accountSync.localMetrics
+    internal val canResetLocalMetrics = graph.accountSync.canResetLocalMetrics
+    internal val canResetSharedMetrics = graph.accountSync.canResetSharedMetrics
     /** Songs and playlists kept on this phone, and the one place that edits them. */
     val localLibrary = graph.localLibrary
     val localSnapshot: StateFlow<dev.sfg.numa.mobile.local.LocalSnapshot> = graph.localLibrary.library
@@ -176,6 +180,9 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadTrack(track: Track) = graph.downloads.downloadTrack(track)
     fun downloadTracks(tracks: List<Track>) = graph.downloads.downloadTracks(tracks)
+    fun pauseDownloads() = graph.downloads.pauseDownloads()
+    fun resumeDownloads() = graph.downloads.resumeDownloads()
+    fun cancelPendingDownloads() = graph.downloads.cancelPendingDownloads()
     fun removeDownload(videoId: String) = graph.downloads.removeDownload(videoId)
     fun removeAllDownloads() = graph.downloads.removeAllDownloads()
     fun removeDownloads(tracks: List<Track>) = graph.downloads.removeDownloads(tracks.map { it.id })
@@ -244,16 +251,17 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkForUpdates() = graph.updates.checkForUpdates()
     fun installUpdate(metadata: MobileUpdateMetadata) = graph.updates.downloadAndInstallUpdate(metadata)
+    fun cancelUpdateDownload() = graph.updates.cancelUpdateDownload()
     fun dismissUpdate() = graph.updates.dismiss()
 
     init {
         refreshHome()
+        viewModelScope.launch { graph.updates.checkOnLaunch(graph.networkMonitor.isOnline) }
         viewModelScope.launch {
             dev.sfg.numa.mobile.settings.NumaLanguage.language.drop(1).collect {
                 resetHome()
             }
         }
-        refreshCacheSize()
         observeNetworkState()
         searcher.observe()
         playbackTargets.observe()
@@ -298,6 +306,23 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSearchHistory() = graph.settings.clearSearchHistory()
     fun removeSearchHistoryItem(query: String) = graph.settings.removeSearchHistoryItem(query)
     fun selectLibraryFilter(filter: LibraryFilter) { mutableLibraryFilter.value = filter }
+
+    internal fun resetMetrics() {
+        viewModelScope.launch {
+            try {
+                if (graph.accountSync.resetMetrics()) showWarning(dev.sfg.numa.mobile.ui.text.uiText(
+                    "Stats will reset when your NÜMA account syncs.",
+                    "Las estadísticas se reiniciarán al sincronizar tu cuenta de NÜMA.",
+                ))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                showWarning(dev.sfg.numa.mobile.ui.text.uiText(
+                    "Couldn't reset listening stats.", "No se pudieron reiniciar las estadísticas.",
+                ))
+            }
+        }
+    }
 
     fun openDetail(id: String) = details.load(id, detailSeed(id), preserveContent = false)
 
@@ -352,6 +377,13 @@ class NumaViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun next() = transport.next()
     fun previous() = transport.previous()
+
+    internal fun cachedMotionArtwork(track: Track): Boolean? {
+        val download = graph.downloads.downloads.value[track.id]
+        if (download?.cachedAnimatedArtworkVerticalUrl.orEmpty().isNotBlank() ||
+            download?.cachedAnimatedArtworkUrl.orEmpty().isNotBlank()) return true
+        return graph.artwork.cachedMotionArtwork(track)
+    }
     fun seek(positionMs: Long) = transport.seek(positionMs)
     fun toggleShuffle() {
         launcher.cancelBestMix()

@@ -54,7 +54,7 @@ class LibraryRepository(
 ) {
     private val mutableLibrary = MutableStateFlow(LibrarySnapshot())
     val library: StateFlow<LibrarySnapshot> = mutableLibrary.asStateFlow()
-    internal var onLocalListen: ((Track, Long, Boolean) -> Unit)? = null
+    internal var onLocalListen: ((Track, Long, Boolean, Long) -> Long)? = null
     internal var onManualRestore: (() -> Unit)? = null
     private val cacheUpdates = Channel<LibrarySnapshot>(Channel.CONFLATED)
     private val stateLock = Any()
@@ -165,12 +165,16 @@ class LibraryRepository(
     }
 
     fun recordPlayed(track: Track) = update { current ->
-        onLocalListen?.invoke(track, 0, true)
+        onLocalListen?.invoke(track, 0, true, 0)
         current.withRecordedListen(track)
     }
-    fun recordListeningTime(track: Track, ms: Long) = update { current ->
-        onLocalListen?.invoke(track, ms, false)
-        current.withListeningTime(track, ms)
+    fun recordListeningTime(track: Track, ms: Long) {
+        if (ms <= 0) return
+        val sampledAtMs = System.nanoTime() / 1_000_000L
+        update { current ->
+            val heard = onLocalListen?.invoke(track, ms, false, sampledAtMs) ?: ms
+            current.withListeningTime(track, heard)
+        }
     }
 
     internal suspend fun transformSync(transform: (LibrarySnapshot) -> LibrarySnapshot): LibrarySnapshot {

@@ -55,6 +55,13 @@ class QueueEditorTest {
     }
 
     @Test
+    fun removingCurrentInTheMiddleSelectsTheNextTrack() {
+        val result = QueueEditor.remove(listOf(a, b, c, d), currentIndex = 1, index = 1)
+
+        assertEquals(QueueEditor.Result(listOf(a, c, d), 1), result)
+    }
+
+    @Test
     fun reorderFindsCurrentByStableIdentity() {
         val result = QueueEditor.move(listOf(a, b, c, d), 2, 2, 0)
 
@@ -108,16 +115,9 @@ class QueueEditorTest {
     }
 
     @Test
-    fun shuffleDropsDuplicateAndInvalidTracks() {
+    fun shuffleAllKeepsEachPlayableTrackOnceAndStartsAtZero() {
         val raw = listOf(a, a.copy(title = "Duplicate"), Track("", "Invalid", ""), b, c, d)
-        val shuffled = QueueEditor.shuffle(raw)
-
-        assertEquals(listOf(a, b, c, d).sortedBy { it.id }, shuffled.sortedBy { it.id })
-    }
-
-    @Test
-    fun shuffleAllSetsCurrentIndexToZero() {
-        val result = QueueEditor.shuffleAll(listOf(a, b, c, d), kotlin.random.Random(123))
+        val result = QueueEditor.shuffleAll(raw, kotlin.random.Random(123))
 
         assertEquals(0, result.currentIndex)
         assertEquals(listOf(a, b, c, d).sortedBy { it.id }, result.tracks.sortedBy { it.id })
@@ -154,13 +154,6 @@ class QueueEditorTest {
     }
 
     @Test
-    fun restoreOrderPutsShuffledItemsBack() {
-        val restored = QueueEditor.restoreOrder(listOf(d, b, c), listOf("a", "b", "c", "d"), Track::id)
-
-        assertEquals(listOf(b, c, d), restored)
-    }
-
-    @Test
     fun alphabeticalQueueContinuesAtCurrentTitleAndWrapsWithoutDroppingPendingSongs() {
         val pending = listOf("Zafiro", "Álbum", "Noche", "Olas", "banana")
         assertEquals(
@@ -177,9 +170,9 @@ class QueueEditorTest {
     fun restoreOrderKeepsItemsAddedWhileShuffledAtTheEnd() {
         val e = Track("e", "E", "Artist")
         val f = Track("f", "F", "Artist")
-        val restored = QueueEditor.restoreOrder(listOf(f, c, e, b), listOf("a", "b", "c", "d"), Track::id)
+        val restored = QueueEditor.restoreOrder(listOf(f, d, c, e, b), listOf("a", "b", "c", "d"), Track::id)
 
-        assertEquals(listOf(b, c, f, e), restored)
+        assertEquals(listOf(b, c, d, f, e), restored)
     }
 
     @Test

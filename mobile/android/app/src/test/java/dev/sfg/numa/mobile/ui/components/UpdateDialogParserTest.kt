@@ -99,6 +99,52 @@ class UpdateDialogParserTest {
     }
 
     @Test
+    fun keepsOnlyAndroidNotesFromCombinedRelease() {
+        val sections = androidReleaseNoteSections(
+            """
+            [Descargar Setup para Windows](https://example.com/Numa.exe) · [Descargar APK para Android](https://example.com/Numa.apk)
+
+            ## Windows
+            - Cambio del instalador
+
+            ## Android
+            - Mejora del reproductor
+            - Ajuste de la cola
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("Android"), sections.map { it.title })
+        assertEquals(listOf("Mejora del reproductor", "Ajuste de la cola"), sections.single().items)
+    }
+
+    @Test
+    fun keepsLegacyAndroidBulletsWithoutAGenericHeading() {
+        val sections = androidReleaseNoteSections(
+            """
+            [Descargar APK para Android](https://example.com/Numa.apk)
+
+            - Mejora del reproductor
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("Mejora del reproductor"), sections.single().items)
+        assertTrue(isGenericReleaseNoteTitle(sections.single().title))
+        assertTrue(isGenericReleaseNoteTitle("Novedades"))
+    }
+
+    @Test
+    fun doesNotShowWindowsOnlyChangesOrTheDownloadPreamble() {
+        val markdown = """
+            [Descargar APK](https://example.com/Numa.apk)
+
+            ## Windows
+            - Mejora del instalador
+        """.trimIndent()
+
+        assertTrue(androidReleaseNoteSections(markdown).isEmpty())
+    }
+
+    @Test
     fun categorizesSecurityAndOtherSections() {
         assertEquals(ReleaseNoteCategory.SECURITY, categorizeSection("Security Updates"))
         assertEquals(ReleaseNoteCategory.NEW, categorizeSection("Added features"))
@@ -122,7 +168,7 @@ class UpdateDialogParserTest {
                 java.util.Locale.setDefault(java.util.Locale.forLanguageTag(language))
                 val sections = parseReleaseNoteSections(dev.sfg.numa.mobile.MobileChangelog.CURRENT_RELEASE_NOTES)
                 assertEquals(1, sections.size)
-                assertEquals(if (language == "en") "What's new" else "Novedades", sections[0].title)
+                assertEquals("Android", sections[0].title)
                 assertTrue(sections[0].items.isNotEmpty())
                 assertTrue(sections[0].items.all { it.isNotBlank() })
             }

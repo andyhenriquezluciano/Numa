@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +66,7 @@ import dev.sfg.numa.mobile.ui.foldable.isFoldableActive
 import dev.sfg.numa.mobile.audio.isFoldableHardware
 import dev.sfg.numa.mobile.ui.theme.CanopyColors
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
+import androidx.compose.ui.graphics.Color
 
 /** Full player: backdrop, then the phone, tablet or foldable body, plus the collapse flight. */
 @Composable
@@ -129,6 +132,9 @@ fun NowPlayingScreen(
     videoPlayer: Player? = null,
     onToggleMusicVideo: () -> Unit = {},
     onVideoQuality: (Int) -> Unit = {},
+    artworkResolving: Boolean = false,
+    cachedMotionArtwork: (Track) -> Boolean? = { null },
+    onCoverageChanged: (androidx.compose.runtime.State<Boolean>?) -> Unit = {},
 ) {
     // Lyrics and the queue are modes of the player, not destinations, so their state lives here.
     // Only one can hold the panel at a time.
@@ -162,7 +168,7 @@ fun NowPlayingScreen(
     }
 
     var showArtistDialog by remember(track.id) { mutableStateOf(false) }
-    val selectableArtists = remember(track.artists) { selectableTrackArtists(track) }
+    val selectableArtists = remember(track.artists, track.artist, track.artistId) { selectableTrackArtists(track) }
     val onOpenArtist = artistOpenAction(
         track = track,
         onOpenCollection = onOpenCollection,
@@ -185,27 +191,27 @@ fun NowPlayingScreen(
     val canControl = true
     val activeMixProgress =
         mixProgress ?: 0f
-    val incomingTrack = remember(playback.queue, transition?.incomingTrackId) {
-        val id = transition?.incomingTrackId
-        if (id.isNullOrBlank()) null else playback.queue.firstOrNull { it.id == id }
-    }
-    val outgoingTrack = remember(playback.queue, transition?.trackId, track) {
-        val id = transition?.trackId
-        if (id.isNullOrBlank()) track else playback.queue.firstOrNull { it.id == id } ?: track
-    }
+    val (incomingTrack, outgoingTrack) = rememberMixTracks(playback.queue, transition, track)
     val rose = currentRosePine()
-    val incomingPalette = if (rose == null) incomingTrack?.let { rememberFullBleedPalette(it) } else null
 
     val isFoldable = isFoldableActive()
     val wideLayout = with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.width.toDp() >= 600.dp
     }
     val collapse = rememberPlayerCollapse(onBack)
+    val videoVisible = androidx.compose.runtime.rememberUpdatedState(musicVideo.playing)
+    val coversApp = remember(collapse) {
+        androidx.compose.runtime.derivedStateOf { !videoVisible.value && collapse.progress == 0f }
+    }
+    androidx.compose.runtime.DisposableEffect(coversApp) {
+        onCoverageChanged(coversApp)
+        onDispose { onCoverageChanged(null) }
+    }
     // Collapse progress is read only in layers and callbacks; reading it here would recompose
     // the whole player on every frame of the open and dismiss animations.
     val settledOpen = { collapse.progress == 0f }
     val dragHandle = Modifier.playerDragHandle(collapse)
-    val swipe = rememberArtworkSwipe(track.id)
+    val swipe = rememberArtworkSwipe(track.id, playback.currentIndex)
     // Back mirrors the drag rather than cutting straight to the previous screen.
     BackHandler(enabled = panel == PlayerPanel.NONE) { collapse.dismiss() }
     var playerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -262,19 +268,73 @@ fun NowPlayingScreen(
                 }
                 .background(rose?.Base ?: CanopyColors.PlayerBackdrop),
         ) {
-            // One sample feeds the backdrop and the lyrics, so sung words carry the same
-            // colour the artwork bleeds into rather than a second, squarer sample of the cover.
-            val verticalVideo = track.animatedArtworkVerticalUrl.ifBlank { track.animatedArtworkUrl }
-            val hasRichArtwork = rose == null && animatedArtworkEnabled && expandedAnimatedArtwork && verticalVideo.isNotBlank()
-            var videoFrame by remember(verticalVideo) { mutableStateOf<Bitmap?>(null) }
-            var artworkSeam by remember { mutableStateOf<Float?>(null) }
+            val thermalPressure = dev.sfg.numa.mobile.ui.components.rememberArtworkThermalPressure()
+            val motionEnabled = rose == null && animatedArtworkEnabled && expandedAnimatedArtwork
+            val trackVideo = track.animatedArtworkVerticalUrl
+            val waitingForArtwork = motionEnabled && !wideLayout && !isFoldable && trackVideo.isBlank() &&
+                track.animatedArtworkUrl.isBlank() && !track.isLocal && artworkResolving && cachedMotionArtwork(track) != false
+            var lastFullBleedTrack by remember { mutableStateOf<Track?>(null) }
+            var waitingExpired by remember(track.id) { mutableStateOf(false) }
+            LaunchedEffect(track.id, waitingForArtwork) {
+                if (waitingForArtwork) {
+                    kotlinx.coroutines.delay(1_200)
+                    waitingExpired = true
+                }
+            }
+            // Metadata can publish the song before its motion URL arrives. Keep the
+            // outgoing video playing briefly so the square layout never flashes in between.
+            val backdropTrack = lastFullBleedTrack.takeIf { waitingForArtwork && !waitingExpired } ?: track
+            val expandedPhone = !wideLayout && !isFoldable
+            val motionVideo = if (expandedPhone) backdropTrack.expandedPhoneArtworkUrl() else backdropTrack.animatedArtworkVerticalUrl
+            val hasRichArtwork = motionEnabled && motionVideo.isNotBlank()
+            var lastPlayerArtwork by remember { mutableStateOf<Painter?>(null) }
+            var videoFrame by remember(motionVideo) { mutableStateOf<Bitmap?>(null) }
+            LaunchedEffect(videoFrame, motionVideo, expandedPhone) {
+                if (expandedPhone) videoFrame?.let { inspectPortraitArtwork(backdropTrack, motionVideo, it) }
+            }
             var artworkRoom by remember { mutableStateOf<Float?>(null) }
+            var framedArtworkBounds by remember { mutableStateOf<Rect?>(null) }
+            var framedCoverSettled by remember(track.id) { mutableStateOf(false) }
+            var fullBleedWasVisible by remember { mutableStateOf(false) }
+            var motionReady by remember(motionVideo, hasRichArtwork) { mutableStateOf(false) }
+            var motionUnavailable by remember(motionVideo, hasRichArtwork) { mutableStateOf(false) }
+            val waitForMotion = remember(motionVideo, hasRichArtwork, expandedPhone) {
+                expandedPhone && !fullBleedWasVisible && framedArtworkBounds != null &&
+                    !dev.sfg.numa.mobile.ui.components.isGifArtwork(motionVideo)
+            }
+            val showRichArtwork = hasRichArtwork && !motionUnavailable && (!waitForMotion || motionReady)
+            val keepDepartingCover = !showRichArtwork &&
+                ((waitingForArtwork && !waitingExpired) || (hasRichArtwork && waitForMotion && !motionUnavailable))
+            LaunchedEffect(track.id, showRichArtwork, panel) {
+                framedCoverSettled = false
+                if (!showRichArtwork && panel == PlayerPanel.NONE) {
+                    kotlinx.coroutines.delay(ARTWORK_REVEAL_MS.toLong())
+                    framedCoverSettled = true
+                }
+            }
+            SideEffect {
+                fullBleedWasVisible = showRichArtwork
+                if (backdropTrack.id == track.id) {
+                    lastFullBleedTrack = track.takeIf { showRichArtwork }
+                }
+            }
             var artworkTop by remember { mutableStateOf(0f) }
-            val palette = if (rose == null) rememberFullBleedPalette(track, videoFrame) else null
-            val lyricAccent = rose?.AccentInk ?: checkNotNull(palette).accent.lyricAccent()
+            val palette = if (rose == null) rememberFullBleedPalette(backdropTrack, videoFrame, expandedPhone) else null
+            val incomingPalette = if (rose == null) incomingTrack?.let {
+                rememberFullBleedPalette(it, expandedPhone = expandedPhone)
+            } else null
+            val lyricAccent = Color.White
+            val opaqueCoverBounds: (() -> Rect?)? = if (wideLayout || isFoldable || panel != PlayerPanel.NONE || showRichArtwork) {
+                null
+            } else {
+                {
+                    framedArtworkBounds
+                        ?.takeIf { framedCoverSettled && settledOpen() && swipe.atRest && activeMixProgress == 0f }
+                }
+            }
             if (palette != null) PlayerBackdropLayer(
-                track = track,
-                isPlaying = playback.isPlaying,
+                track = backdropTrack,
+                isPlaying = playback.isPlaying || (backdropTrack.id != track.id && playback.showsPause),
                 panel = panel,
                 wideLayout = wideLayout,
                 isFoldable = isFoldable,
@@ -283,17 +343,33 @@ fun NowPlayingScreen(
                 incomingPalette = incomingPalette,
                 animatedArtworkEnabled = animatedArtworkEnabled && expandedAnimatedArtwork,
                 animatedBackgroundEnabled = animatedBackgroundEnabled,
+                reducedBackdropLoad = thermalPressure,
                 gesturesEnabled = gesturesEnabled,
                 transitionProgress = activeMixProgress,
                 onNext = onNext,
                 onPrevious = onPrevious,
                 onLiked = onLiked,
                 onVideoFrame = { videoFrame = it },
-                onArtworkBounds = { if ((!wideLayout || isFoldable) && hasRichArtwork && settledOpen()) onRestingCoverBounds(it) },
+                loadingArtwork = lastPlayerArtwork,
+                onArtworkReady = { lastPlayerArtwork = it },
+                onArtworkBounds = {
+                    if ((!wideLayout || isFoldable) && hasRichArtwork && settledOpen() && swipe.atRest) {
+                        onRestingCoverBounds(it)
+                    }
+                },
                 swipe = swipe.takeIf { !wideLayout && !isFoldable },
-                onArtworkSeam = { artworkSeam = it },
                 artworkRoom = artworkRoom,
+                revealMotion = showRichArtwork,
+                onMotionReady = {
+                    motionReady = true
+                    motionUnavailable = false
+                },
+                onMotionUnavailable = {
+                    motionReady = false
+                    motionUnavailable = true
+                },
                 artworkTop = artworkTop,
+                opaqueCoverBounds = opaqueCoverBounds,
             )
 
             if (isFoldable) {
@@ -357,7 +433,6 @@ fun NowPlayingScreen(
                     playback = playback,
                     targets = targets,
                     lyrics = lyrics,
-                    lyricAccent = lyricAccent,
                     onCoverBounds = { if (settledOpen()) onRestingCoverBounds(it) },
                     animatedArtworkEnabled = animatedArtworkEnabled,
                     liked = liked,
@@ -411,11 +486,21 @@ fun NowPlayingScreen(
                 targets = targets,
                 lyrics = lyrics,
                 lyricAccent = lyricAccent,
-                hasRichArtwork = hasRichArtwork,
-                animatedArtworkEnabled = animatedArtworkEnabled,
+                hasRichArtwork = showRichArtwork,
+                keepDepartingCover = keepDepartingCover,
+                expandedMotionEnabled = motionEnabled,
+                cachedMotionArtwork = cachedMotionArtwork,
+                loadingArtwork = lastPlayerArtwork,
+                onArtworkReady = { lastPlayerArtwork = it },
+                animatedArtworkEnabled = animatedArtworkEnabled && !hasRichArtwork,
                 incomingTrack = incomingTrack,
                 outgoingTrack = outgoingTrack,
-                onCoverBounds = { if (settledOpen()) onRestingCoverBounds(it) },
+                onCoverBounds = {
+                    if (settledOpen() && swipe.atRest) {
+                        framedArtworkBounds = it
+                        onRestingCoverBounds(it)
+                    }
+                },
                 transition = transition,
                 mixProgress = activeMixProgress,
                 canControl = canControl,
@@ -460,7 +545,6 @@ fun NowPlayingScreen(
                 autoplayError = autoplayError,
                 onAutoplayEnabled = onAutoplayEnabled,
                 smartCrossfade = smartCrossfade,
-                artworkSeam = artworkSeam,
                 onArtworkRoom = { artworkRoom = it },
                 onArtworkTop = { artworkTop = it },
             )
@@ -508,3 +592,23 @@ private const val BODY_FADE_COMPLETE = 0.55f
 
 /** How far the body draws back as it goes, so it recedes rather than merely fading. */
 private const val BODY_SHRINK = 0.90f
+
+@Composable
+internal fun rememberMixTracks(queue: List<Track>, marker: TransitionMarker?, current: Track): Pair<Track?, Track> =
+    remember(queue, marker?.incomingTrackId, marker?.trackId, current) {
+        mixTracks(queue, marker, current)
+    }
+
+internal fun mixTracks(queue: List<Track>, marker: TransitionMarker?, current: Track): Pair<Track?, Track> {
+    val inId = marker?.incomingTrackId
+    val outId = marker?.trackId
+    if (inId.isNullOrBlank() && outId.isNullOrBlank()) return null to current
+    var incoming: Track? = null
+    var outgoing: Track? = null
+    for (item in queue) {
+        if (incoming == null && !inId.isNullOrBlank() && item.id == inId) incoming = item
+        if (outgoing == null && !outId.isNullOrBlank() && item.id == outId) outgoing = item
+        if ((incoming != null || inId.isNullOrBlank()) && (outgoing != null || outId.isNullOrBlank())) break
+    }
+    return incoming to (outgoing ?: current)
+}

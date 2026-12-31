@@ -83,18 +83,18 @@ internal fun TranslatedLyricLine(
     synced: Boolean,
     active: Boolean,
     isAlternate: Boolean,
-    accent: Color,
     positionMs: State<Float>,
+    originalAccent: Color,
 ) {
     val align = if (isAlternate) TextAlign.End else TextAlign.Start
-    val rose = currentRosePine()
+    val textColor = Color.White
     Text(
         text = translation,
-        color = rose?.Text ?: Color.White,
+        color = textColor,
         textAlign = align,
         modifier = Modifier.fillMaxWidth(),
         style = (if (synced) lyricTextStyle() else unsyncedLyricStyle()).copy(
-            shadow = if (active) Shadow(accent.copy(alpha = 0.4f), blurRadius = 24f) else null,
+            shadow = if (active) Shadow(textColor.copy(alpha = 0.2f), blurRadius = 24f) else null,
         ),
     )
     if (line.words.isNotEmpty()) {
@@ -104,12 +104,13 @@ internal fun TranslatedLyricLine(
             lineActive = active,
             adlib = true,
             isAlternate = isAlternate,
-            accent = accent,
+            accent = originalAccent,
+            baseColor = originalAccent,
         )
     } else {
         Text(
             text = line.text,
-            color = rose?.SecondaryText ?: Color.White.copy(alpha = 0.72f),
+            color = originalAccent,
             textAlign = align,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             style = if (synced) lyricTextStyle(adlib = true) else unsyncedLyricStyle().copy(fontSize = 14.sp, lineHeight = 20.sp),

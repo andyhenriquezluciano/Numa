@@ -63,12 +63,13 @@ fun rememberArtworkPalette(
     artworkUrl: String,
     visibleAspect: Float = 1f,
     renderedFrame: Bitmap? = null,
+    animate: Boolean = true,
 ): ArtworkPalette {
     val context = LocalContext.current
     // Seeded from the cache so the second caller for a cover — the backdrop, the pill, the glass
     // tint and the player all ask for the same one — paints it immediately instead of decoding
     // and rescanning the bitmap and then fading in from black.
-    var sampled by remember(artworkUrl) {
+    var sampled by remember(context) {
         mutableStateOf(cachedPalette(artworkUrl, visibleAspect) ?: ArtworkPalette())
     }
 
@@ -81,7 +82,10 @@ fun rememberArtworkPalette(
             return@LaunchedEffect
         }
 
-        if (artworkUrl.isBlank()) return@LaunchedEffect
+        if (artworkUrl.isBlank()) {
+            sampled = ArtworkPalette()
+            return@LaunchedEffect
+        }
         cachedPalette(artworkUrl, visibleAspect)?.let {
             sampled = it
             return@LaunchedEffect
@@ -118,6 +122,7 @@ fun rememberArtworkPalette(
         }
     }
 
+    if (!animate) return sampled
     val top by animateColorAsState(sampled.top, tween(700), label = "ArtworkTintTop")
     val bottom by animateColorAsState(sampled.bottom, tween(700), label = "ArtworkTintBottom")
     val accent by animateColorAsState(sampled.accent, tween(700), label = "ArtworkTintAccent")

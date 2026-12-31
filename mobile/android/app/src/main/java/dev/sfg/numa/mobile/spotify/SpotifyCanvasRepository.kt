@@ -54,8 +54,8 @@ class SpotifyCanvasRepository(
     private var cachedClientToken: String? = null
     private var clientTokenExpiresAt: Long = 0L
 
-    private val canvasCache = object : LinkedHashMap<String, TrackArtwork?>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TrackArtwork?>?): Boolean = size > 128
+    private val canvasCache = object : LinkedHashMap<String, TrackArtwork>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TrackArtwork>?): Boolean = size > 128
     }
 
     suspend fun getCanvas(title: String, artist: String): TrackArtwork? = withContext(Dispatchers.IO) {
@@ -71,11 +71,11 @@ class SpotifyCanvasRepository(
 
         val cacheKey = "${cleanTitle.lowercase()}::${cleanArtist.lowercase()}"
         synchronized(canvasCache) {
-            if (canvasCache.containsKey(cacheKey)) return@withContext canvasCache[cacheKey]
+            canvasCache[cacheKey]?.let { return@withContext it }
         }
 
         val result = resolveCanvas(spdc, cleanTitle, cleanArtist)
-        synchronized(canvasCache) {
+        if (result != null) synchronized(canvasCache) {
             canvasCache[cacheKey] = result
         }
         result

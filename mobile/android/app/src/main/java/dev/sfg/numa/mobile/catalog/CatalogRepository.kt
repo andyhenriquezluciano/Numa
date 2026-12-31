@@ -37,9 +37,14 @@ import dev.sfg.numa.mobile.youtube.providerSearch
 import dev.sfg.numa.mobile.youtube.providerSections
 import dev.sfg.numa.mobile.youtube.providerTrack
 import dev.sfg.numa.mobile.youtube.text
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.last
 import org.json.JSONObject
 
@@ -50,9 +55,9 @@ class CatalogRepository(
 ) {
     private fun payload() = JSONObject().put("session", sessions.session().providerJson())
 
-    suspend fun home(): HomeFeed {
+    suspend fun home(): HomeFeed = withContext(Dispatchers.Default) {
         val result = provider.invoke("catalog.home", payload())
-        return HomeFeed(
+        HomeFeed(
             sections = result.optJSONArray("sections").providerSections("home"),
             artists = result.optJSONArray("artists").mapObjects { it.providerItem() }
                 .filterIsInstance<CatalogItem.Performer>().map { it.artist },
@@ -60,15 +65,66 @@ class CatalogRepository(
     }
 
     /** [filter] is one of all, songs, videos, albums, artists or playlists. */
-    suspend fun search(query: String, filter: String = "all", guest: Boolean = false): SearchResults {
-        if (query.isBlank()) return SearchResults()
+    suspend fun search(query: String, filter: String = "all", guest: Boolean = false): SearchResults = withContext(Dispatchers.Default) {
+        if (query.isBlank()) return@withContext SearchResults()
         val request = payload().put("query", query.trim()).put("filter", filter)
         // Guest searches stay out of the account's YouTube search history.
         if (guest) request.put("guest", true)
-        return provider.invoke("catalog.search", request).providerSearch()
+        provider.invoke("catalog.search", request).providerSearch()
     }
 
     suspend fun browse(id: String): BrowseDetail = browsePages(id).last()
+
+    private val artistSearchCache = android.util.LruCache<String, Artist>(64)
+    private val artistSearchGate = kotlinx.coroutines.sync.Semaphore(2)
+
+    internal suspend fun findArtist(credit: Artist): Artist? {
+        val name = credit.name.trim()
+        if (name.isEmpty()) return null
+        val key = "${credit.id}:${name.lowercase(java.util.Locale.ROOT)}"
+        artistSearchCache.get(key)?.let { return it }
+        return artistSearchGate.withPermit {
+            artistSearchCache.get(key)?.let { return@withPermit it }
+            val matches = kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                search(name, "artists", guest = true).artists.filter { it.name.trim().equals(name, ignoreCase = true) }
+            }.orEmpty()
+            val match = matches.firstOrNull { it.id == credit.id } ?: matches.singleOrNull()
+            match?.also { artistSearchCache.put(key, it) }
+        }
+    }
+
+    internal suspend fun artistBrowseId(credit: Artist): String =
+        if (kindOf(credit.id) == CatalogKind.ARTIST) credit.id else try {
+            findArtist(credit)?.id.orEmpty()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            ""
+        }
+
+    private val artistArtworkCache = android.util.LruCache<String, String>(64)
+
+    internal suspend fun artistArtwork(credit: Artist): String {
+        val id = credit.id
+        if (kindOf(id) != CatalogKind.ARTIST) return ""
+        val key = "$id:${credit.name.trim().lowercase(java.util.Locale.ROOT)}"
+        artistArtworkCache.get(key)?.let { return it }
+        val result = kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            provider.invoke("catalog.artist", payload().put("browseId", id))
+        } ?: return ""
+        if (!result.text("title").equals(credit.name.trim(), ignoreCase = true)) return ""
+        val artwork = result.text("thumbnail")
+        if (artwork.isBlank()) return ""
+
+        // A Topic page can use the cover of one of its releases as the header image.
+        fun JSONObject.artworkKey() = text("thumbnail").substringBefore('?').substringBeforeLast('=')
+        val releases = result.optJSONArray("sections").mapObjects { it }
+            .flatMap { section -> section.optJSONArray("items").mapObjects { it } }
+        val tracks = result.optJSONArray("tracks").mapObjects { it }
+        if ((tracks.asSequence() + releases.asSequence()).any { it.artworkKey() == result.artworkKey() }) return ""
+        artistArtworkCache.put(key, artwork)
+        return artwork
+    }
 
     /** A collection as it fills in: the first page at once, then a fuller copy per continuation. */
     fun browsePages(id: String): Flow<BrowseDetail> = flow {
@@ -87,7 +143,7 @@ class CatalogRepository(
             }
             CatalogKind.TRACK -> error("Tracks are not browsable")
         }
-    }
+    }.flowOn(Dispatchers.Default).buffer(0)
 
     private fun playlistPages(id: String, browseId: String): Flow<BrowseDetail> = flow {
         val first = provider.invoke("catalog.playlist", payload().put("browseId", browseId))

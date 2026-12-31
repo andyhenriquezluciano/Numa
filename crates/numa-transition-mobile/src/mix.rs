@@ -11,7 +11,6 @@ use jni::objects::{JByteArray, JClass, JFloatArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jbyteArray, jdouble, jint, jlong, jstring};
 use numa_adaptive_mix::{best_mix, models::Models, prepare, song::{Song, SongBuilder, Windows}};
 use serde_json::{Value, json};
-use std::sync::OnceLock;
 
 fn error_json(message: impl std::fmt::Display) -> String {
     json!({ "error": message.to_string() }).to_string()
@@ -126,10 +125,13 @@ pub extern "system" fn Java_dev_sfg_numa_mobile_playback_smart_MixNative_nativeB
                 &[JValue::Int(left), JValue::Int(right as i32)])
                 .and_then(|value| value.l())
                 .map_err(|e| e.to_string())?;
-            let reply = read_string(&mut env, &JString::from(reply))?;
-            let pair: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
+            // A sort can issue hundreds of callbacks before JNI returns to Kotlin.
+            let local = env.auto_local(JString::from(reply));
+            let reply = read_string(&mut env, &local)?;
+            let mut pair: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
             if let Some(error) = pair["error"].as_str() { return Err(error.into()); }
-            Ok((pair["left"].clone(), pair["right"].clone()))
+            Ok((pair.get_mut("left").map(Value::take).unwrap_or_default(),
+                pair.get_mut("right").map(Value::take).unwrap_or_default()))
         })?;
         Ok(json!({ "order": order }))
     })();
@@ -141,10 +143,11 @@ pub extern "system" fn Java_dev_sfg_numa_mobile_playback_smart_MixNative_nativeB
     string(&mut env, &output)
 }
 
-static RUNTIME: OnceLock<Result<(), String>> = OnceLock::new();
-
 /// Binds `ort` to the ONNX Runtime the app package ships (already loaded by the JVM).
+#[cfg(target_os = "android")]
 fn runtime() -> Result<(), String> {
+    use std::sync::OnceLock;
+    static RUNTIME: OnceLock<Result<(), String>> = OnceLock::new();
     RUNTIME.get_or_init(|| {
         ort::init_from("libonnxruntime.so").map_err(|e| e.to_string())?.commit();
         Ok(())
@@ -157,6 +160,7 @@ pub extern "system" fn Java_dev_sfg_numa_mobile_playback_smart_MixNative_nativeM
     env: JNIEnv<'_>, _class: JClass<'_>, beat: JByteArray<'_>, vocal: JByteArray<'_>, threads: jint,
 ) -> jlong {
     let loaded = (|| -> Result<Models, String> {
+        #[cfg(target_os = "android")]
         runtime()?;
         let beat = env.convert_byte_array(&beat).map_err(|e| e.to_string())?;
         let vocal = env.convert_byte_array(&vocal).map_err(|e| e.to_string())?;
@@ -182,19 +186,52 @@ pub extern "system" fn Java_dev_sfg_numa_mobile_playback_smart_MixNative_nativeM
     mut env: JNIEnv<'_>, _class: JClass<'_>, models: jlong, request: JString<'_>,
     outgoing: jlong, incoming: jlong, rate: jint,
 ) -> jbyteArray {
-    let (header, pcm) = match frame_mix(&mut env, models, &request, outgoing, incoming, rate) {
+    let framed = encode_mix(frame_mix(&mut env, models, &request, outgoing, incoming, rate));
+    env.byte_array_from_slice(&framed).map_or(std::ptr::null_mut(), |array| array.into_raw())
+}
+
+fn encode_mix(result: Result<(Value, Vec<f32>), String>) -> Vec<u8> {
+    let (header, samples) = match result {
         Ok((mut header, samples)) => {
-            let pcm: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
-            header["bytes"] = pcm.len().into();
-            (header.to_string(), pcm)
+            header["bytes"] = std::mem::size_of_val(samples.as_slice()).into();
+            (header.to_string(), samples)
         }
         Err(error) => (error_json(error), Vec::new()),
     };
-    let mut framed = Vec::with_capacity(4 + header.len() + pcm.len());
+    let mut framed = Vec::with_capacity(4 + header.len() + std::mem::size_of_val(samples.as_slice()));
     framed.extend_from_slice(&(header.len() as u32).to_be_bytes());
     framed.extend_from_slice(header.as_bytes());
-    framed.extend_from_slice(&pcm);
-    env.byte_array_from_slice(&framed).map_or(std::ptr::null_mut(), |array| array.into_raw())
+    for sample in samples {
+        framed.extend_from_slice(&sample.to_le_bytes());
+    }
+    framed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unpack(frame: &[u8]) -> (Value, &[u8]) {
+        let size = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
+        let (header, audio) = frame[4..].split_at(size);
+        (serde_json::from_slice(header).unwrap(), audio)
+    }
+
+    #[test]
+    fn preserves_stereo_samples_and_counts_bytes() {
+        let frame = encode_mix(Ok((json!({"track": "NÜMA"}), vec![0.5, -1.0, 0.0, 1.0])));
+        let (header, pcm) = unpack(&frame);
+        assert_eq!(header, json!({"track": "NÜMA", "bytes": 16}));
+        assert_eq!(pcm, &[0,0,0,63, 0,0,128,191, 0,0,0,0, 0,0,128,63]);
+    }
+
+    #[test]
+    fn silence_and_errors_have_distinct_empty_payloads() {
+        let empty = encode_mix(Ok((json!({}), vec![])));
+        assert_eq!(unpack(&empty), (json!({"bytes": 0}), &[][..]));
+        let error = encode_mix(Err("Sin conexión".into()));
+        assert_eq!(unpack(&error), (json!({"error": "Sin conexión"}), &[][..]));
+    }
 }
 
 fn frame_mix(env: &mut JNIEnv<'_>, models: jlong, request: &JString<'_>, outgoing: jlong,

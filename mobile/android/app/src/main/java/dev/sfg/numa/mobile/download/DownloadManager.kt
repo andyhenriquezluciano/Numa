@@ -38,6 +38,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.File
@@ -67,6 +69,7 @@ class DownloadManager(
     private val lyricTranslationResolver: suspend (Track, List<LyricLine>) -> List<String?>? = { _, _ -> null },
     private val downloadAllowed: StateFlow<Boolean> = MutableStateFlow(true),
     downloadQualityProvider: () -> dev.sfg.numa.mobile.model.AudioQuality = { dev.sfg.numa.mobile.model.AudioQuality.HIGH },
+    private val playbackBuffering: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val context = context.applicationContext
     val store: DownloadStore = downloadStore ?: DownloadStore(context, useSdCard = useSdCardProvider)
@@ -85,7 +88,15 @@ class DownloadManager(
     private val mutableTotalBytesUsed = MutableStateFlow(0L)
     val totalBytesUsedFlow: StateFlow<Long> = mutableTotalBytesUsed.asStateFlow()
 
-    private val downloadQueue = Channel<DownloadItem>(Channel.UNLIMITED)
+    // Keep only IDs in flight. A reconnect must not append another copy of
+    // every pending track or revive metadata from before a cancel/retry.
+    private val downloadQueue = Channel<String>(Channel.UNLIMITED)
+    private val scheduled = ConcurrentHashMap.newKeySet<String>()
+
+    private fun scheduleDownload(id: String) {
+        if (scheduled.add(id) && downloadQueue.trySend(id).isFailure) scheduled.remove(id)
+    }
+
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val stateLock = Any()
     private val batchIds = mutableSetOf<String>()
@@ -123,11 +134,11 @@ class DownloadManager(
         repeat(MAX_CONCURRENT_DOWNLOADS) {
             scope.launch(Dispatchers.IO) {
                 initialized.await()
-                for (item in downloadQueue) {
+                for (videoId in downloadQueue) {
                     coroutineScope {
-                        val videoId = item.track.id
-                        val job = launch(start = CoroutineStart.LAZY) { processDownload(item) }
+                        val job = launch(start = CoroutineStart.LAZY) { processDownload(videoId) }
                         synchronized(stateLock) {
+                            scheduled.remove(videoId)
                             if (!downloadAllowed.value || mutableDownloads.value[videoId]?.status != DownloadStatus.QUEUED || activeJobs.containsKey(videoId)) {
                                 job.cancel()
                                 return@coroutineScope
@@ -138,7 +149,11 @@ class DownloadManager(
                             job.start()
                             job.join()
                         } finally {
-                            activeJobs.remove(videoId, job)
+                            // Wi-Fi can return while a worker is giving up its slot.
+                            // Another worker may already have skipped the retried ID as active.
+                            if (activeJobs.remove(videoId, job) && downloadAllowed.value &&
+                                mutableDownloads.value[videoId]?.status == DownloadStatus.QUEUED
+                            ) scheduleDownload(videoId)
                         }
                     }
                 }
@@ -146,54 +161,41 @@ class DownloadManager(
         }
     }
 
-    /** Enqueue a track for downloading. */
-    fun downloadTrack(track: Track) = command { enqueueTrack(track) }
+    fun downloadTrack(track: Track) = downloadTracks(listOf(track))
 
-    private fun enqueueTrack(track: Track) {
-        // Already on the phone.
-        if (track.id.isBlank() || track.isLocal) return
-        val current = mutableDownloads.value[track.id]
-        if (current?.status == DownloadStatus.COMPLETED && current.completedFileOrNull() != null) {
-            Log.d(TAG, "Track ${track.id} already downloaded or queued")
-            return
-        }
-        if (current?.isDownloading == true) {
-            Log.d(TAG, "Track ${track.id} already downloaded or queued")
-            return
-        }
+    fun downloadTracks(tracks: List<Track>) = command { enqueueTracks(tracks) }
 
-        // Android or the user may remove an external-files entry while the process is alive.
-        // A COMPLETED row is only a download while its non-empty file still exists; otherwise a
-        // Best Mix request sees the missing file, asks us to fetch it, and this method used to
-        // reject that fetch as "already downloaded". Besides making the sort wait on a download
-        // that never starts, that disagreement produced the apparently random one-song download
-        // stage reported from collection Best Mix.
-        if (current?.status == DownloadStatus.COMPLETED) {
-            synchronized(stateLock) {
-                val updated = mutableDownloads.value.toMutableMap().apply { remove(track.id) }
-                mutableDownloads.value = updated
-                updateDerivedStates(updated)
-            }
-        }
+    private fun enqueueTracks(tracks: List<Track>, keepBatch: Boolean = false) {
+        // Verify completed files on the IO dispatcher, outside the state lock. A missing
+        // file can be requested again, even if the index still says COMPLETED.
+        val snapshot = mutableDownloads.value
+        val candidates = downloadCandidates(tracks, snapshot)
+        if (candidates.isEmpty()) return
 
-        val item = DownloadItem(
-            track = track,
-            status = if (downloadAllowed.value) DownloadStatus.QUEUED else DownloadStatus.WAITING_FOR_WIFI,
-            progress = 0f,
-        )
+        val status = if (downloadAllowed.value) DownloadStatus.QUEUED else DownloadStatus.WAITING_FOR_WIFI
+        val queued = mutableListOf<DownloadItem>()
         val startService = synchronized(stateLock) {
-            if (mutableDownloads.value[track.id]?.isDownloading == true) return
+            val current = mutableDownloads.value
+            val updated = current.toMutableMap()
+            for (track in candidates) {
+                if (current[track.id] != snapshot[track.id]) continue
+                val item = DownloadItem(track = track, status = status)
+                updated[track.id] = item
+                queued.add(item)
+            }
+            if (queued.isEmpty()) return
             val start = !mutableBatchProgress.value.active
-            if (mutableBatchProgress.value.pending == 0) batchIds.clear()
-            batchIds.add(track.id)
-            updateItemState(item, allowNew = true)
+            if (!keepBatch && mutableBatchProgress.value.pending == 0) batchIds.clear()
+            queued.mapTo(batchIds) { it.track.id }
+            mutableDownloads.value = updated
+            updateDerivedStates(updated)
             start
         }
-        if (item.status == DownloadStatus.WAITING_FOR_WIFI) {
-            store.save(item)
+        if (status == DownloadStatus.WAITING_FOR_WIFI) {
+            store.saveAll(queued)
         } else {
             if (startService) startDownloadService()
-            downloadQueue.trySend(item)
+            queued.forEach { scheduleDownload(it.track.id) }
         }
     }
 
@@ -206,27 +208,28 @@ class DownloadManager(
 
     private suspend fun updateDownloadAvailability(allowed: Boolean) {
         if (allowed != downloadAllowed.value) return
-        if (allowed) {
-            val resumed = synchronized(stateLock) {
-                mutableDownloads.value.values.filter { it.status == DownloadStatus.WAITING_FOR_WIFI }
-                    .map { it.copy(status = DownloadStatus.QUEUED) }
-                    .also { items ->
-                        batchIds.addAll(items.map { it.track.id })
-                        items.forEach { updateItemState(it) }
-                    }
+        val changed = synchronized(stateLock) {
+            val current = mutableDownloads.value
+            val items = current.values.mapNotNull { it.onNetworkChange(allowed) }
+            if (items.isNotEmpty()) {
+                val updated = current.toMutableMap()
+                items.associateByTo(updated) { it.track.id }
+                if (allowed) items.mapTo(batchIds) { it.track.id }
+                mutableDownloads.value = updated
+                updateDerivedStates(updated)
             }
-            if (resumed.isNotEmpty()) startDownloadService()
+            items
+        }
+        if (allowed) {
+            if (changed.isNotEmpty()) startDownloadService()
             // Also re-submit queued rows that a worker skipped after connectivity changed.
-            mutableDownloads.value.values.filter { it.status == DownloadStatus.QUEUED }
-                .forEach { downloadQueue.trySend(it) }
+            mutableDownloads.value.values.forEach {
+                if (it.status == DownloadStatus.QUEUED) scheduleDownload(it.track.id)
+            }
             return
         }
 
-        val waiting = synchronized(stateLock) {
-            mutableDownloads.value.values.filter { it.isDownloading && it.status != DownloadStatus.WAITING_FOR_WIFI }
-                .map { it.copy(status = DownloadStatus.WAITING_FOR_WIFI) }
-                .also { items -> items.forEach { updateItemState(it) } }
-        }
+        val waiting = changed
         val jobs = waiting.mapNotNull { item -> activeJobs[item.track.id]?.let { item.track.id to it } }
         jobs.forEach { (_, job) -> job.cancel() }
         jobs.forEach { (id, job) ->
@@ -242,9 +245,6 @@ class DownloadManager(
         if (pending.isNotEmpty()) store.saveAll(pending)
     }
 
-    /** Enqueue a list of tracks for downloading (e.g. playlist or album). */
-    fun downloadTracks(tracks: List<Track>) = command { tracks.forEach(::enqueueTrack) }
-
     fun cancelDownload(videoId: String) = command {
         if (mutableDownloads.value[videoId]?.status != DownloadStatus.COMPLETED)
             removeItems(listOf(videoId))
@@ -252,8 +252,8 @@ class DownloadManager(
 
     fun pauseDownloads() {
         val jobs = synchronized(stateLock) {
-            val running = activeJobs.values.toList()
-            running.forEach { it.cancel() }
+            val running = activeJobs.toList()
+            running.forEach { (_, job) -> job.cancel() }
             val paused = mutableDownloads.value.mapValues { (_, item) ->
                 if (item.isDownloading) item.copy(status = DownloadStatus.PAUSED) else item
             }
@@ -262,17 +262,51 @@ class DownloadManager(
             running
         }
         command {
-            jobs.forEach { it.join() }
-            mutableDownloads.value.values.filter { it.status == DownloadStatus.PAUSED }.forEach {
-                if (store.loadAll()[it.track.id]?.status == DownloadStatus.WAITING_FOR_WIFI) store.remove(it.track.id)
-                else store.removeTemp(it.track.id)
+            jobs.forEach { (id, job) ->
+                job.join()
+                activeJobs.remove(id, job)
             }
+            val saved = store.loadAll()
+            val waiting = mutableListOf<String>()
+            for (item in mutableDownloads.value.values) {
+                if (item.status != DownloadStatus.PAUSED) continue
+                if (saved[item.track.id]?.status == DownloadStatus.WAITING_FOR_WIFI) waiting.add(item.track.id)
+                else store.removeTemp(item.track.id)
+            }
+            if (waiting.isNotEmpty()) store.removeAll(waiting)
         }
     }
 
     fun resumeDownloads() = command {
-        mutableDownloads.value.values.filter { it.status == DownloadStatus.PAUSED }
-            .forEach { enqueueTrack(it.track) }
+        val saved = store.loadAll()
+        val paused = mutableDownloads.value.values.filter { it.status == DownloadStatus.PAUSED }
+        val retry = paused.mapNotNull { item ->
+            val completed = saved[item.track.id]?.takeIf { it.completedFileOrNull() != null }
+            if (completed != null) updateItemState(completed, restoreCompleted = true)
+            if (completed == null) item.track else null
+        }
+        enqueueTracks(retry, keepBatch = true)
+    }
+
+    fun cancelPendingDownloads() = command {
+        val (pending, jobs) = synchronized(stateLock) {
+            val items = mutableDownloads.value.values.filter { it.isDownloading || it.status == DownloadStatus.PAUSED }
+            val ids = items.map { it.track.id }
+            val running = ids.mapNotNull(activeJobs::get)
+            running.forEach { it.cancel() }
+            val paused = mutableDownloads.value.toMutableMap()
+            items.forEach { paused[it.track.id] = it.copy(status = DownloadStatus.PAUSED) }
+            mutableDownloads.value = paused
+            updateDerivedStates(paused)
+            ids to running
+        }
+        jobs.forEach { it.join() }
+        val saved = store.loadAll()
+        val (completed, cancelled) = pending.partition { saved[it]?.completedFileOrNull() != null }
+        removeItems(cancelled)
+        completed.forEach { id ->
+            saved[id]?.let { updateItemState(it, restoreCompleted = true) }
+        }
     }
 
     fun removeDownload(videoId: String) = command { removeItems(listOf(videoId)) }
@@ -298,7 +332,7 @@ class DownloadManager(
         jobs.forEach { it.cancel() }
         jobs.forEach { it.join() }
         store.removeAll(videoIds)
-        removed.forEach { releaseUnusedAnimatedArtwork(it, mutableDownloads.value.values) }
+        releaseUnusedAnimatedArtwork(removed, mutableDownloads.value.values)
         refreshTotalBytesUsed()
     }
 
@@ -332,9 +366,9 @@ class DownloadManager(
         return candidate
     }
 
-    fun refreshTrackArtwork(tracks: List<Track> = emptyList()) {
-        val byId = tracks.filter { it.id.isNotBlank() && it.artworkUrl.isNotBlank() }.associateBy { it.id }
+    fun refreshTrackArtwork(tracks: List<Track>, resolveMissing: Boolean = false) {
         scope.launch(Dispatchers.IO) {
+            val byId = tracks.filter { it.id.isNotBlank() && it.artworkUrl.isNotBlank() }.associateBy { it.id }
             val snapshot = mutableDownloads.value.values.filter { it.status == DownloadStatus.COMPLETED }
             for (item in snapshot) {
                 val id = item.track.id
@@ -342,7 +376,8 @@ class DownloadManager(
                 val remote = OfflineArtwork.usableArtworkUrl(byId[id]?.artworkUrl.orEmpty())
                     .ifBlank { OfflineArtwork.usableArtworkUrl(item.track.artworkUrl) }
                     .ifBlank {
-                        if (byId.isEmpty()) runCatching { artworkResolver(item.track)?.staticUrl.orEmpty() }.getOrDefault("")
+                        if (resolveMissing || byId.isEmpty()) runCatching { artworkResolver(item.track)?.staticUrl.orEmpty() }
+                            .onFailure { if (it is CancellationException) throw it }.getOrDefault("")
                         else ""
                     }
                 if (remote.isBlank()) continue
@@ -361,10 +396,14 @@ class DownloadManager(
 
     suspend fun artworkBytes(track: Track): ByteArray? = OfflineArtwork.bytes(context, track)
 
-    private suspend fun processDownload(queuedItem: DownloadItem) {
-        val videoId = queuedItem.track.id
+    private suspend fun processDownload(videoId: String) {
+        // Give the audio buffer a head start without stopping in-progress transfers.
+        withTimeoutOrNull(4_000) {
+            playbackBuffering.first { !it }
+        }
         val downloadingItem = synchronized(stateLock) {
-            if (!downloadAllowed.value || mutableDownloads.value[videoId]?.status != DownloadStatus.QUEUED) return
+            val queuedItem = mutableDownloads.value[videoId] ?: return
+            if (!downloadAllowed.value || queuedItem.status != DownloadStatus.QUEUED) return
             queuedItem.copy(status = DownloadStatus.DOWNLOADING).also { updateItemState(it) }
         }
 
@@ -495,16 +534,10 @@ class DownloadManager(
     }
 
     private fun releaseUnusedAnimatedArtwork(
-        removed: DownloadItem,
+        removed: Collection<DownloadItem>,
         remaining: Collection<DownloadItem>,
     ) {
-        val retainedUrls = remaining.flatMapTo(mutableSetOf()) {
-            listOf(it.cachedAnimatedArtworkUrl, it.cachedAnimatedArtworkVerticalUrl)
-        }
-        val releasedUrls = listOf(
-            removed.cachedAnimatedArtworkUrl,
-            removed.cachedAnimatedArtworkVerticalUrl,
-        ).filter(String::isNotBlank).distinct().filterNot(retainedUrls::contains)
+        val releasedUrls = unusedArtworkUrls(removed, remaining)
         if (releasedUrls.isEmpty()) return
         scope.launch(Dispatchers.IO) {
             releasedUrls.forEach { url ->
@@ -520,28 +553,28 @@ class DownloadManager(
             .onFailure { Log.w(TAG, "Could not calculate download storage", it) }
     }
 
-    private fun updateItemState(item: DownloadItem, allowNew: Boolean = false) {
+    private fun updateItemState(item: DownloadItem, restoreCompleted: Boolean = false) {
         synchronized(stateLock) {
-            val current = mutableDownloads.value[item.track.id]
-            if (!allowNew && (current == null || current.status == DownloadStatus.PAUSED ||
-                (current.status == DownloadStatus.WAITING_FOR_WIFI && item.status == DownloadStatus.DOWNLOADING))) return
+            val current = mutableDownloads.value[item.track.id] ?: return
+            if (!current.acceptsUpdate(item, restoreCompleted)) return
             val map = mutableDownloads.value.toMutableMap()
             map[item.track.id] = item
             mutableDownloads.value = map
-            updateDerivedStates(map)
+            if (!current.sameDownloadState(item)) updateDerivedStates(map)
         }
     }
 
-    private fun updateDerivedStates(map: Map<String, DownloadItem>) = synchronized(stateLock) {
+    /** Called while holding stateLock, once for each batch or status transition. */
+    private fun updateDerivedStates(map: Map<String, DownloadItem>) {
         mutableBatchProgress.value = downloadBatchProgress(batchIds, map)
-        mutableDownloadedIds.value = map.values
-            .filter { it.status == DownloadStatus.COMPLETED && it.filePath.isNotBlank() }
-            .map { it.track.id }
-            .toSet()
-        mutableDownloadingIds.value = map.values
-            .filter { it.isDownloading }
-            .map { it.track.id }
-            .toSet()
+        val downloaded = mutableSetOf<String>()
+        val downloading = mutableSetOf<String>()
+        for (item in map.values) {
+            if (item.isDownloading) downloading.add(item.track.id)
+            else if (item.isFinished && item.filePath.isNotBlank()) downloaded.add(item.track.id)
+        }
+        mutableDownloadedIds.value = downloaded
+        mutableDownloadingIds.value = downloading
     }
 
     companion object {

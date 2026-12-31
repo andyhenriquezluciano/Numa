@@ -89,6 +89,7 @@ class AdaptiveMixer internal constructor(
             }
             handler.post {
                 preparing = false
+                if (worker.isShutdown) return@post
                 if (key == pair) result = prepared
                 handler.postDelayed(idleRelease, MODEL_IDLE_MS)
             }
@@ -125,6 +126,7 @@ class AdaptiveMixer internal constructor(
     }
 
     fun release() {
+        if (worker.isShutdown) return
         forget()
         handler.removeCallbacks(idleRelease)
         // Queued behind any running preparation, which still holds the handle.

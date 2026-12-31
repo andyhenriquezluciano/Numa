@@ -120,6 +120,21 @@ private class GlassPaneNode(
 ) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
 
     private var screenPosition = Offset.Unspecified
+    private var observedArtworkScene: GlassScene? = null
+
+    override fun onAttach() = updateArtworkSubscription()
+
+    private fun updateArtworkSubscription() {
+        val target = scene?.takeIf {
+            it.snapshotOnly && snapshot == null && glassBackdropFor(tone, capture) == GlassCapture.WASH
+                && style.theme != dev.sfg.numa.mobile.model.GlassTheme.ROSE_PINE
+                && style.theme != dev.sfg.numa.mobile.model.GlassTheme.ROSE_PINE_DAWN
+        }
+        if (target === observedArtworkScene) return
+        observedArtworkScene?.let { it.artworkConsumers-- }
+        observedArtworkScene = target
+        target?.let { it.artworkConsumers++ }
+    }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         val position = coordinates.positionOnScreen()
@@ -175,6 +190,7 @@ private class GlassPaneNode(
         this.borderless = borderless
         this.capture = capture
         this.artworkOwner = artworkOwner
+        if (isAttached) updateArtworkSubscription()
         outlineSize = Size.Unspecified
         invalidateDraw()
     }
@@ -350,6 +366,8 @@ private class GlassPaneNode(
     }
 
     override fun onDetach() {
+        observedArtworkScene?.let { it.artworkConsumers-- }
+        observedArtworkScene = null
         screenPosition = Offset.Unspecified
         blur?.let { layer -> graphics?.releaseGraphicsLayer(layer) }
         blur = null

@@ -67,7 +67,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import dev.sfg.numa.mobile.ui.glass.GlassTone
 import dev.sfg.numa.mobile.ui.glass.glassPane
-import dev.sfg.numa.mobile.ui.glass.crystalSearchSurface
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -190,8 +189,7 @@ private fun SearchResults(query: String, onOpen: (SettingsEntry) -> Unit) {
 }
 
 @Composable
-private fun SettingsSearchField(query: String, onQuery: (String) -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+private fun SettingsSearchField(query: String, onQuery: (String) -> Unit) = SettingsPanel {
     BasicTextField(
         value = query,
         onValueChange = onQuery,
@@ -206,7 +204,6 @@ private fun SettingsSearchField(query: String, onQuery: (String) -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .crystalSearchSurface { clip(shape).glassPane(shape, GlassTone.CONTROL) }
                     .padding(start = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -104,7 +104,9 @@ internal class QueueLauncher(
         val revision = ++queueRevision
         cancelBestMix()
         val safeIndex = startIndex.coerceIn(tracks.indices)
-        val source = contextTitle.takeIf { it.isMeaningfulPlaybackSource() }
+        val source = contextTitle.takeIf {
+            if (playlistId.isNotBlank()) it.isNotBlank() else it.isMeaningfulPlaybackSource()
+        }
             ?: tracks[safeIndex].album.takeIf { it.isMeaningfulPlaybackSource() }
             ?: "Your queue"
 

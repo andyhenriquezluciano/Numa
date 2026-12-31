@@ -21,6 +21,9 @@ package dev.sfg.numa.mobile.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.os.Handler
+import android.os.PowerManager
+import android.os.Trace
 import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -31,6 +34,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,6 +55,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
@@ -62,6 +68,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import androidx.compose.ui.graphics.painter.Painter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Size
@@ -72,7 +79,9 @@ import dev.sfg.numa.mobile.download.AnimatedArtworkCache
 import dev.sfg.numa.mobile.ui.theme.NumaColors
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -96,6 +105,27 @@ internal fun rememberArtworkForeground(): Boolean {
 }
 
 @Composable
+internal fun rememberArtworkThermalPressure(): Boolean {
+    val context = LocalContext.current
+    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
+    var status by remember(power) {
+        mutableStateOf(power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE)
+    }
+    var limited by remember(power) { mutableStateOf(status >= PowerManager.THERMAL_STATUS_MODERATE) }
+    DisposableEffect(power) {
+        val listener = PowerManager.OnThermalStatusChangedListener { status = it }
+        power?.addThermalStatusListener(context.mainExecutor, listener)
+        onDispose { power?.removeThermalStatusListener(listener) }
+    }
+    val warm = status >= PowerManager.THERMAL_STATUS_MODERATE
+    LaunchedEffect(warm) {
+        if (!warm && limited) delay(30_000)
+        limited = warm
+    }
+    return limited
+}
+
+@Composable
 fun RemoteArtwork(
     url: String,
     description: String,
@@ -106,21 +136,26 @@ fun RemoteArtwork(
     recoverySources: List<suspend () -> List<String>> = emptyList(),
     decodePixels: Int? = null,
     preferLargeVideoFrame: Boolean = false,
+    loadingArtwork: Painter? = null,
+    thumbnailPixels: Int? = null,
+    onArtworkReady: ((Painter) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val initialCandidates = remember(url, fallbackUrl, preferLargeVideoFrame) {
-        (artworkCandidates(url, preferLargeVideoFrame = preferLargeVideoFrame) +
-            artworkCandidates(fallbackUrl, preferLargeVideoFrame = preferLargeVideoFrame)).distinct()
+    val sourcePixels = thumbnailPixels ?: 540
+    val initialCandidates = remember(url, fallbackUrl, preferLargeVideoFrame, sourcePixels) {
+        (artworkCandidates(url, sourcePixels, preferLargeVideoFrame) +
+            artworkCandidates(fallbackUrl, sourcePixels, preferLargeVideoFrame)).distinct()
     }
     var candidates by remember(initialCandidates, recoverySources) { mutableStateOf(initialCandidates) }
     var attempt by remember(initialCandidates, recoverySources) { mutableStateOf(0) }
     var recoveryIndex by remember(initialCandidates, recoverySources) { mutableStateOf(0) }
     val source = candidates.getOrNull(attempt)
+    var artworkReady by remember(source) { mutableStateOf(false) }
     val recover = recoverySources.getOrNull(recoveryIndex)
     if (source == null && recover != null) {
         LaunchedEffect(initialCandidates, recoverySources, recoveryIndex) {
             val recovered = try {
-                recover().flatMap { artworkCandidates(it) }
+                recover().flatMap { artworkCandidates(it, sourcePixels) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -131,12 +166,31 @@ fun RemoteArtwork(
         }
     }
     Box(modifier.background(NumaColors.Bark), contentAlignment = Alignment.Center) {
+        // Coil's request starts after measurement. Draw the retained cover from the first
+        // frame, including when metadata temporarily supplies no usable image URL.
+        if (loadingArtwork != null && !artworkReady) {
+            Image(
+                painter = loadingArtwork,
+                contentDescription = description.takeIf { source == null },
+                modifier = Modifier.matchParentSize(),
+                contentScale = contentScale,
+                alignment = alignment,
+            )
+        }
         if (source != null) {
             AsyncImage(
-                model = remember(context, source, decodePixels) { artworkRequest(context, source, decodePixels) },
+                model = remember(context, source, decodePixels, thumbnailPixels) {
+                    artworkRequest(context, source, decodePixels ?: thumbnailPixels, crossfade = thumbnailPixels == null)
+                },
                 contentDescription = description,
                 contentScale = contentScale,
                 alignment = alignment,
+                placeholder = loadingArtwork,
+                error = loadingArtwork,
+                onSuccess = {
+                    artworkReady = true
+                    onArtworkReady?.invoke(it.painter)
+                },
                 onError = { error ->
                     if (candidates.getOrNull(attempt) == error.result.request.data) attempt += 1
                 },
@@ -146,10 +200,15 @@ fun RemoteArtwork(
     }
 }
 
-private fun artworkRequest(context: android.content.Context, url: String, decodePixels: Int? = null): ImageRequest = ImageRequest.Builder(context)
+private fun artworkRequest(
+    context: android.content.Context,
+    url: String,
+    decodePixels: Int? = null,
+    crossfade: Boolean = true,
+): ImageRequest = ImageRequest.Builder(context)
     .data(url)
     .apply { if (decodePixels != null) size(decodePixels, decodePixels) }
-    .crossfade(150)
+    .crossfade(if (crossfade) 150 else 0)
     .build()
 
 
@@ -197,11 +256,17 @@ fun AnimatedArtworkVideo(
     active: Boolean,
     modifier: Modifier = Modifier,
     onFrame: ((Bitmap) -> Unit)? = null,
+    canSampleFrame: (() -> Boolean)? = null,
     alignment: Alignment = Alignment.Center,
     /** Display width over height, reported once the stream's size is known. */
     onVideoAspect: ((Float) -> Unit)? = null,
     fitContent: Boolean = false,
     letterboxColor: Color = Color.Transparent,
+    onMotionReady: (() -> Unit)? = null,
+    onMotionUnavailable: (() -> Unit)? = null,
+    firstFrameFadeMillis: Int = 400,
+    onMotionOpaque: ((Boolean) -> Unit)? = null,
+    preferHd: Boolean = false,
 ) {
     if (url.isBlank()) return
     if (!rememberArtworkForeground()) return
@@ -213,12 +278,27 @@ fun AnimatedArtworkVideo(
     }
     val currentOnVideoAspect by rememberUpdatedState(onVideoAspect)
     val currentOnFrame by rememberUpdatedState(onFrame)
+    val currentCanSampleFrame by rememberUpdatedState(canSampleFrame)
+    val currentOnMotionReady by rememberUpdatedState(onMotionReady)
+    val currentOnMotionUnavailable by rememberUpdatedState(onMotionUnavailable)
+    val currentOnMotionOpaque by rememberUpdatedState(onMotionOpaque)
     val context = LocalContext.current
+    val thermalPressure = rememberArtworkThermalPressure()
     var failed by remember(url) { mutableStateOf(false) }
     var firstFrameReady by remember(url) { mutableStateOf(false) }
-    if (failed) return
+    val remote = url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+    val graph = remember(context, remote) { if (remote) dev.sfg.numa.mobile.NumaGraph.from(context) else null }
+    val connection = graph?.networkMonitor?.validatedConnection
+    var attemptedConnection by remember(url) { mutableStateOf<Long?>(null) }
+    if (failed) {
+        if (connection != null) LaunchedEffect(url, attemptedConnection) {
+            connection.first { it != null && it != attemptedConnection }
+            failed = false
+        }
+        return
+    }
 
-    val player = remember(url) {
+    val player = remember(context, preferHd) {
         val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context)
             .setDataSourceFactory(AnimatedArtworkCache.dataSourceFactory(context))
 
@@ -230,14 +310,7 @@ fun AnimatedArtworkVideo(
             .build()
 
         // Avoid decoding 4K/high-frame-rate artwork on a phone.
-        val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
-            setParameters(
-                buildUponParameters()
-                    .setMaxVideoSize(1920, 1920)
-                    .setMaxVideoFrameRate(30)
-                    .setMaxVideoBitrate(6_000_000),
-            )
-        }
+        val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context)
 
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -252,8 +325,24 @@ fun AnimatedArtworkVideo(
             }
     }
 
+    LaunchedEffect(player, thermalPressure, preferHd) {
+        val maxSize = if (thermalPressure) 1280 else 1920
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(maxSize, maxSize)
+            .setMaxVideoFrameRate(if (thermalPressure) 24 else 30)
+            .setMaxVideoBitrate(if (thermalPressure) 2_500_000 else if (preferHd) 8_500_000 else 6_000_000)
+            .setForceHighestSupportedBitrate(preferHd && !thermalPressure)
+            .build()
+    }
+
     LaunchedEffect(url, playing) {
         if (player.currentMediaItem?.localConfiguration?.uri?.toString() != url) {
+            if (graph != null) {
+                // Rapid skips cancel obsolete artwork loads before opening a network stream.
+                delay(250)
+                withTimeoutOrNull(4_000) { graph.playbackBuffering.first { !it } }
+            }
+            attemptedConnection = connection?.value
             val mediaItem = MediaItem.Builder()
                 .setUri(url)
                 .apply {
@@ -270,48 +359,72 @@ fun AnimatedArtworkVideo(
         player.playWhenReady = playing
     }
 
+    DisposableEffect(player) {
+        onDispose { retireArtworkPlayer(player) }
+    }
+
     DisposableEffect(player, url) {
         val listener = object : Player.Listener {
+            private fun isCurrentSource() = player.currentMediaItem?.localConfiguration?.uri?.toString() == url
+
             override fun onRenderedFirstFrame() {
+                if (!isCurrentSource()) return
                 firstFrameReady = true
+                currentOnMotionReady?.invoke()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) {
+                if (isCurrentSource() && videoSize.width > 0 && videoSize.height > 0) {
                     currentOnVideoAspect?.invoke(videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height)
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (!isCurrentSource()) return
                 Log.w("AnimatedArtwork", "Animated artwork failed; retaining the still image: ${error.message}", error)
                 failed = true
+                firstFrameReady = false
+                currentOnMotionOpaque?.invoke(false)
+                currentOnMotionUnavailable?.invoke()
             }
         }
         player.addListener(listener)
         onDispose {
             player.removeListener(listener)
-            player.release()
         }
     }
 
-    val animatedAlpha by animateFloatAsState(
-        targetValue = if (firstFrameReady) 1f else 0f,
-        animationSpec = tween(400),
-        label = "AnimatedArtworkAlpha",
-    )
+    val animatedAlpha by androidx.compose.runtime.key(url) {
+        animateFloatAsState(
+            targetValue = if (firstFrameReady) 1f else 0f,
+            animationSpec = tween(firstFrameFadeMillis),
+            label = "AnimatedArtworkAlpha",
+            finishedListener = { currentOnMotionOpaque?.invoke(it == 1f) },
+        )
+    }
 
-    var playerView by remember(url) { mutableStateOf<PlayerView?>(null) }
+    var playerView by remember(player) { mutableStateOf<PlayerView?>(null) }
 
     // The texture is the zoom-cropped frame as drawn, so a caller tinting the screen
     // around the video can sample it directly without replaying the crop.
-    if (onFrame != null) {
+    if (onFrame != null && !thermalPressure) {
         LaunchedEffect(playerView, firstFrameReady, url, playing) {
             val texture = playerView?.videoSurfaceView as? TextureView ?: return@LaunchedEffect
             if (!firstFrameReady || !playing) return@LaunchedEffect
+            // TextureView readback waits for the renderer. Let the artwork handoff
+            // finish before sampling; the cover palette already supplies the tint.
+            delay(FRAME_SAMPLE_SETTLE_MS)
             while (true) {
+                while (currentCanSampleFrame?.invoke() == false) delay(96)
                 if (texture.isAvailable && texture.width > 0 && texture.height > 0) {
                     val height = (FRAME_SAMPLE_WIDTH * texture.height / texture.width).coerceAtLeast(1)
-                    texture.getBitmap(FRAME_SAMPLE_WIDTH, height)?.let { currentOnFrame?.invoke(it) }
+                    Trace.beginSection("NumaArtwork.sampleVideoFrame")
+                    val frame = try {
+                        texture.getBitmap(FRAME_SAMPLE_WIDTH, height)
+                    } finally {
+                        Trace.endSection()
+                    }
+                    frame?.let { currentOnFrame?.invoke(it) }
                 }
                 delay(FRAME_SAMPLE_INTERVAL_MS)
             }
@@ -337,6 +450,8 @@ fun AnimatedArtworkVideo(
             }
         },
         update = { view ->
+            // Compose reuses PlayerView when the source changes. Attach the replacement decoder.
+            if (view.player !== player) view.player = player
             view.setBackgroundColor(letterboxColor.toArgb())
             view.resizeMode = if (fitContent) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                 else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -355,6 +470,21 @@ fun AnimatedArtworkVideo(
     )
 }
 
+private fun retireArtworkPlayer(player: ExoPlayer) {
+    // The outgoing surface has already finished its fade. Stop decoding now and
+    // let the playback thread begin teardown before the blocking release.
+    player.playWhenReady = false
+    player.stop()
+    Handler(player.applicationLooper).post {
+        Trace.beginSection("NumaArtwork.releaseVideo")
+        try {
+            player.release()
+        } finally {
+            Trace.endSection()
+        }
+    }
+}
+
 private fun PlayerView.setVideoSurfaceAlignment(alignment: Alignment) {
     val surface = videoSurfaceView ?: return
     val gravity = if (alignment == Alignment.TopCenter) {
@@ -371,6 +501,7 @@ private fun PlayerView.setVideoSurfaceAlignment(alignment: Alignment) {
 }
 
 private const val FRAME_SAMPLE_WIDTH = 64
+private const val FRAME_SAMPLE_SETTLE_MS = 700L
 // Each sample retints the whole backdrop over 500 ms; motion covers rarely change palette faster than this.
 private const val FRAME_SAMPLE_INTERVAL_MS = 4_000L
 
@@ -383,6 +514,7 @@ fun ArtworkTile(
     alignment: Alignment = Alignment.Center,
     fallbackUrl: String = "",
     recoverySources: List<suspend () -> List<String>> = emptyList(),
+    thumbnailSize: Dp? = null,
 ) {
     RemoteArtwork(
         url = url,
@@ -391,5 +523,6 @@ fun ArtworkTile(
         alignment = alignment,
         fallbackUrl = fallbackUrl,
         recoverySources = recoverySources,
+        thumbnailPixels = thumbnailSize?.let { size -> with(LocalDensity.current) { size.roundToPx() } },
     )
 }

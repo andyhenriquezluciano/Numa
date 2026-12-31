@@ -92,12 +92,13 @@ internal fun UpdateAvailableDialog(state: UpdateState.Available, onInstall: (Mob
                 .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale))
         }.getOrNull()
     }
-    val sections = remember(metadata.releaseNotes) { parseReleaseNoteSections(metadata.releaseNotes) }
+    val sections = remember(metadata.releaseNotes) { androidReleaseNoteSections(metadata.releaseNotes) }
     val totalChanges = remember(sections) { sections.sumOf { it.items.size } }
 
     GlassDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
+        artworkOnlyBackdrop = true,
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -239,25 +240,21 @@ internal fun UpdateAvailableDialog(state: UpdateState.Available, onInstall: (Mob
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
-
-                // Release Notes Section
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        uiText("Release notes", "Notas de la versión"),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.5.sp,
-                        ),
-                        color = CanopyColors.Eyebrow,
-                    )
-                    if (totalChanges > 0) {
+                if (sections.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            uiText("Release notes", "Notas de la versión"),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp,
+                            ),
+                            color = CanopyColors.Eyebrow,
+                        )
                         Surface(
                             color = dev.sfg.numa.mobile.ui.glass.DesktopGlass.ButtonFill,
                             shape = CircleShape,
@@ -270,35 +267,13 @@ internal fun UpdateAvailableDialog(state: UpdateState.Available, onInstall: (Mob
                             )
                         }
                     }
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                // Scrollable Release Notes Container
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    if (sections.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    ) {
                         sections.forEachIndexed { index, section ->
                             if (index > 0) Spacer(Modifier.height(10.dp))
                             ReleaseNoteSectionCard(section)
-                        }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = dev.sfg.numa.mobile.ui.glass.DesktopGlass.ButtonFill,
-                            border = BorderStroke(1.dp, CanopyColors.Rule),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                uiText("Includes general performance improvements and bug fixes.", "Incluye mejoras de rendimiento y correcciones de errores."),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(14.dp),
-                            )
                         }
                     }
                 }

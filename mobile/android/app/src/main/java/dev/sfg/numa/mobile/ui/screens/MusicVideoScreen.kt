@@ -233,10 +233,7 @@ private fun MusicVideoPortrait(
             }
             PlayerScrubber(playback, actions.onSeek, Modifier.padding(horizontal = 24.dp))
             PlayerTransportControls(
-                isPlaying = playback.isPlaying,
-                status = playback.status,
-                shuffle = playback.shuffle,
-                repeatMode = playback.repeatMode,
+                playback = playback,
                 localControls = localControls,
                 onToggle = actions.onToggle,
                 onPrevious = actions.onPrevious,

@@ -23,3 +23,7 @@ strip = true
 # Android's library; AGP strips it again when packaging the APK.
 [profile.android]
 inherits = "release"
+
+# Favor size in the JNI adapter. The audio processing crates keep release optimization.
+[profile.android.package.numa-transition-mobile]
+opt-level = "s"

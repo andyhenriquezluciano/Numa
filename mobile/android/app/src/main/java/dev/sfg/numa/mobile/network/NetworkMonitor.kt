@@ -27,6 +27,7 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Observes network connectivity status in real-time.
@@ -34,9 +35,13 @@ import kotlinx.coroutines.flow.asStateFlow
 class NetworkMonitor(context: Context) {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val stateLock = Any()
 
     private val _isOnline = MutableStateFlow(checkIsOnline())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+    private val _validatedConnection = MutableStateFlow<Long?>(null)
+    /** Identifier for the current period of verified internet access, or null while offline. */
+    val validatedConnection: StateFlow<Long?> = _validatedConnection.asStateFlow()
 
     fun checkIsOnline(): Boolean {
         val cm = connectivityManager ?: return false
@@ -53,32 +58,53 @@ class NetworkMonitor(context: Context) {
     private val _isWifi = MutableStateFlow(false)
     val isWifi: StateFlow<Boolean> = _isWifi.asStateFlow()
 
-    fun refresh(): Boolean {
-        val network = connectivityManager?.activeNetwork
-        val caps = network?.let { connectivityManager?.getNetworkCapabilities(it) }
+    fun refresh(): Boolean = synchronized(stateLock) {
+        val caps = connectivityManager?.let { manager -> manager.activeNetwork?.let(manager::getNetworkCapabilities) }
+        publish(caps)
+    }
+
+    private fun publish(caps: NetworkCapabilities?): Boolean {
         val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        _isWifi.value = online && caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        _isWifi.value = online && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
         _isOnline.value = online
-        _isMetered.value = connectivityManager?.isActiveNetworkMetered == true
+        updateValidatedConnection(caps)
+        _isMetered.value = caps?.let { !it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } ?: false
         return online
     }
 
     init {
         try {
+            refresh()
             connectivityManager?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { refresh() }
-                override fun onLost(network: Network) { refresh() }
+                private var defaultNetwork: Network? = null
+
+                override fun onAvailable(network: Network) {
+                    synchronized(stateLock) { defaultNetwork = network }
+                }
+
+                override fun onLost(network: Network) {
+                    synchronized(stateLock) {
+                        if (defaultNetwork == network) {
+                            defaultNetwork = null
+                            publish(null)
+                        }
+                    }
+                }
+
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    if (network == connectivityManager.activeNetwork) {
-                        _isOnline.value = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                        _isMetered.value = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                        _isWifi.value = _isOnline.value && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    // Use the ordered callback data. Synchronous queries may still see the previous default.
+                    synchronized(stateLock) {
+                        if (network == defaultNetwork) publish(capabilities)
                     }
                 }
             })
-            refresh()
         } catch (error: Exception) {
             Log.w("NetworkMonitor", "Could not register default network callback", error)
         }
+    }
+
+    private fun updateValidatedConnection(capabilities: NetworkCapabilities?) {
+        val validated = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        _validatedConnection.update { previous -> if (validated) previous ?: System.nanoTime() else null }
     }
 }

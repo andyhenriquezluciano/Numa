@@ -25,6 +25,7 @@ import dev.sfg.numa.mobile.catalog.PlaylistActions
 import dev.sfg.numa.mobile.library.isItemHidden
 import dev.sfg.numa.mobile.library.isPlaylistHidden
 import dev.sfg.numa.mobile.library.libraryPlaylistId
+import dev.sfg.numa.mobile.download.DownloadItem
 import dev.sfg.numa.mobile.model.Album
 import dev.sfg.numa.mobile.model.Artist
 import dev.sfg.numa.mobile.model.CatalogItem
@@ -35,6 +36,9 @@ import dev.sfg.numa.mobile.model.Playlist
 import dev.sfg.numa.mobile.model.Track
 
 // Pure derivations behind the Home sections. Recomposition keys live with the callers.
+
+internal fun completedTracks(downloads: List<DownloadItem>): List<Track> =
+    downloads.mapNotNull { if (it.isFinished && it.filePath.isNotBlank()) it.track else null }
 
 internal fun homeItemKey(item: CatalogItem): String =
     if (item is CatalogItem.Collection) "playlist:${libraryPlaylistId(item.playlist.id)}" else item.stableId
@@ -80,13 +84,13 @@ internal fun offlineArtistItems(
             grouped.getOrPut(track.artist) { mutableListOf() }.add(track)
         }
     }
+    val savedByName = sortedMapOf<String, Artist>(String.CASE_INSENSITIVE_ORDER)
+    savedArtists.forEach { savedByName.putIfAbsent(it.name, it) }
     return grouped.map { (artistName, artistTracks) ->
         val artistId =
             artistTracks.firstOrNull { it.artistId.isNotBlank() }?.artistId ?: artistName
         val artworkUrl =
-            savedArtists
-                .firstOrNull { it.name.equals(artistName, ignoreCase = true) }
-                ?.artworkUrl
+            savedByName[artistName]?.artworkUrl
                 ?: artistTracks
                     .firstOrNull { it.artworkUrl.isNotBlank() }
                     ?.artworkUrl
@@ -150,12 +154,12 @@ internal fun discoverEntries(
             bucket.add(DiscoverEntry(lead, section.title))
         }
     }
-    val saved = library.savedPlaylists
+    val saved = library.savedPlaylists.asSequence()
         .filterNot { PlaylistActions.isLikedMusicPlaylist(it.id) || library.isPlaylistHidden(it.id) }
         .map { DiscoverEntry(CatalogItem.Collection(it), uiText("From your library", "De tu biblioteca")) }
-    return (editorial + fromLibrary + saved)
+    return (editorial.asSequence() + fromLibrary.asSequence() + saved)
         .distinctBy { homeItemKey(it.item) }
-        .take(6)
+        .take(6).toList()
 }
 
 /** Spotify-style 6-grid: playlists, then saved albums, then catalog items. */
@@ -171,7 +175,7 @@ internal fun quickGridItems(
         seen.add("playlist:${libraryPlaylistId(it)}")
     }
 
-    library.savedPlaylists
+    library.savedPlaylists.asSequence()
         .filterNot { library.isPlaylistHidden(it.id) }
         .distinctBy { libraryPlaylistId(it.id) }
         .take(6)
@@ -201,10 +205,7 @@ internal fun quickGridItems(
         }
     }
     if (size < 6 && state is LoadState.Content) {
-        val stateItems = state.value.flatMap { it.items }
-            .filterNot { library.isItemHidden(it) }
-            .filter { it.artworkUrl.isNotBlank() }
-        stateItems.distinctBy(::homeItemKey).filter { item ->
+        catalogWithArtwork(state, library).filter { item ->
             seen.add(homeItemKey(item))
         }.take(6 - size).forEach { item ->
             val isPlaylist = item is CatalogItem.Collection ||
@@ -223,4 +224,52 @@ internal fun quickGridItems(
             )
         }
     }
-}.take(6)
+}
+
+internal fun openHomeItem(item: CatalogItem, play: (Track) -> Unit, detail: (String) -> Unit) {
+    when (item) {
+        is CatalogItem.Song -> play(item.track)
+        else -> detail(item.stableId)
+    }
+}
+
+internal fun playHomeItem(
+    item: CatalogItem,
+    play: (Track) -> Unit,
+    detail: (String) -> Unit,
+    playItem: ((CatalogItem) -> Unit)?,
+    playCollection: ((String, String) -> Unit)?,
+) {
+    when {
+        playItem != null -> playItem(item)
+        playCollection == null -> openHomeItem(item, play, detail)
+        else -> when (item) {
+            is CatalogItem.Song -> play(item.track)
+            is CatalogItem.Collection -> playCollection(item.playlist.id, item.title)
+            is CatalogItem.Record -> playCollection(item.album.id, item.title)
+            is CatalogItem.Performer -> playCollection(item.artist.id, item.title)
+            is CatalogItem.Category -> detail(item.stableId)
+        }
+    }
+}
+
+internal inline fun <reified T : CatalogItem> extractItemsOfKind(
+    state: LoadState<List<CatalogSection>>,
+    library: LibrarySnapshot? = null,
+): List<T> {
+    if (state !is LoadState.Content) return emptyList()
+    return state.value.asSequence().flatMap { it.items }.filterIsInstance<T>()
+        .filterNot { library?.isItemHidden(it) == true }.toList()
+}
+
+private fun catalogWithArtwork(state: LoadState<List<CatalogSection>>, library: LibrarySnapshot): Sequence<CatalogItem> =
+    if (state is LoadState.Content) state.value.asSequence().flatMap { it.items }
+        .filter { it.artworkUrl.isNotBlank() && !library.isItemHidden(it) }
+    else emptySequence()
+
+internal fun featuredItems(state: LoadState<List<CatalogSection>>, library: LibrarySnapshot): List<CatalogItem> =
+    (catalogWithArtwork(state, library) +
+        library.savedPlaylists.asSequence().filterNot { library.isPlaylistHidden(it.id) }.map { CatalogItem.Collection(it) } +
+        library.savedAlbums.asSequence().map { CatalogItem.Record(it) } +
+        library.likedTracks.asSequence().map { CatalogItem.Song(it) })
+        .distinctBy(::homeItemKey).take(6).toList()

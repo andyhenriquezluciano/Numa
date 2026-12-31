@@ -84,7 +84,9 @@ class NumaGraph(context: Context) {
     val networkMonitor = dev.sfg.numa.mobile.network.NetworkMonitor(context)
     val translationConditions = dev.sfg.numa.mobile.lyrics.translation.observeTranslationConditions(context, networkMonitor, applicationScope)
     val spotifyCanvas = dev.sfg.numa.mobile.spotify.SpotifyCanvasRepository(context, http, settings)
-    val artwork = ArtworkRepository(http, spotifyCanvas) { settings.settings.value.artworkSourceOrder }
+    val artwork = ArtworkRepository(http, spotifyCanvas, { networkMonitor.validatedConnection.value }) {
+        settings.settings.value.artworkSourceOrder
+    }
     private val downloadStore = DownloadStore(context) { settings.settings.value.downloadToSdCard }
     val lyrics: LyricsRepository = LyricsRepository(http, store = downloadStore,
         isOnlineProvider = { networkMonitor.isOnline.value }, sourceTrack = { track ->
@@ -105,6 +107,7 @@ class NumaGraph(context: Context) {
         isOnlineProvider = { networkMonitor.isOnline.value },
         downloadStore = downloadStore,
     )
+    internal val playbackBuffering = kotlinx.coroutines.flow.MutableStateFlow(false)
     val downloads: DownloadManager = DownloadManager(
         context = context,
         http = http,
@@ -115,6 +118,7 @@ class NumaGraph(context: Context) {
         downloadQualityProvider = { settings.settings.value.downloadQuality },
         useSdCardProvider = { settings.settings.value.downloadToSdCard },
         downloadStore = downloadStore,
+        playbackBuffering = playbackBuffering,
         downloadAllowed = combine(settings.settings, networkMonitor.isWifi) { prefs, wifi ->
             !prefs.downloadWifiOnly || wifi
         }.stateIn(applicationScope, SharingStarted.Eagerly, networkMonitor.isWifi.value),
@@ -218,10 +222,9 @@ class NumaGraph(context: Context) {
                     snapshot.savedPlaylists.flatMap { it.tracks } +
                     snapshot.savedAlbums.flatMap { it.tracks } +
                     snapshot.recentlyPlayed,
+                resolveMissing = true,
             )
-            downloads.refreshTrackArtwork()
         }
-        updates.checkForUpdates()
     }
 
     companion object {

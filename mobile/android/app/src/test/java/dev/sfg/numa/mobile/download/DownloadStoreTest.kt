@@ -107,33 +107,6 @@ class DownloadStoreTest {
     }
 
     @Test
-    fun removeDeletesPersistedEntryAndPhysicalFile() {
-        val baseDir = tempFolder.newFolder("downloads_remove_test")
-        val store = DownloadStore(baseDir = baseDir)
-
-        val trackFile = File(store.downloadDir, "track_remove.opus").apply {
-            writeText("audio-data-to-be-removed")
-        }
-        assertTrue(trackFile.exists())
-
-        val item = DownloadItem(
-            track = Track(id = "track_remove", title = "To Remove", artist = "Artist"),
-            status = DownloadStatus.COMPLETED,
-            filePath = trackFile.absolutePath,
-            bytesDownloaded = trackFile.length(),
-        )
-
-        store.save(item)
-        assertEquals(1, store.loadAll().size)
-
-        // Remove
-        store.remove("track_remove")
-
-        assertEquals(0, store.loadAll().size)
-        assertTrue(!trackFile.exists())
-    }
-
-    @Test
     fun totalBytesCalculatedCorrectly() {
         val baseDir = tempFolder.newFolder("downloads_bytes_test")
         val store = DownloadStore(baseDir = baseDir)
@@ -213,9 +186,12 @@ class DownloadStoreTest {
         // Ensure remove() also cleans up the lyrics file
         val trackFile = File(store.downloadDir, "song_123.opus").apply { writeText("audio") }
         store.save(DownloadItem(track = Track(id = "song_123", title = "T", artist = "A"), status = DownloadStatus.COMPLETED, filePath = trackFile.absolutePath, bytesDownloaded = 5L))
+        assertTrue(DownloadStore(baseDir = baseDir).loadAll().containsKey("song_123"))
         assertTrue(store.hasLyrics("song_123"))
 
         store.remove("song_123")
+        assertFalse(DownloadStore(baseDir = baseDir).loadAll().containsKey("song_123"))
+        assertFalse(trackFile.exists())
         assertFalse(store.hasLyrics("song_123"))
         assertNull(store.loadLyrics("song_123"))
         assertNull(store.loadSpanishLyrics("song_123"))
@@ -231,4 +207,62 @@ class DownloadStoreTest {
         assertNull(store.loadTranslatedLyrics("spanish", "en"))
     }
 
+
+    @Test fun enqueueSkipsDuplicatesAndExistingAudioButRetriesMissingFiles() {
+        val dir = tempFolder.newFolder("candidates")
+        fun track(id: String) = Track(id = id, title = id, artist = "Artist")
+        val ready = DownloadItem(track("ok"), DownloadStatus.COMPLETED,
+            filePath = File(dir, "audio").apply { writeText("audio") }.absolutePath)
+        val lost = ready.copy(track = track("lost"), filePath = File(dir, "gone").absolutePath)
+        val active = DownloadItem(track("queued"))
+        val paused = DownloadItem(track("paused"), DownloadStatus.PAUSED)
+        val items = listOf(ready, lost, active, paused)
+        val extra = listOf(track("new"), track("new"), track(""), track("local").copy(playbackSource = "local"))
+        assertEquals(listOf(lost.track, paused.track, track("new")),
+            downloadCandidates(items.map { it.track } + extra, items.associateBy { it.track.id }))
+    }
+
+    @Test fun compactIndexReadsLegacyJsonAndSkipsIdenticalWrites() {
+        val dir = tempFolder.newFolder("index")
+        val waiting = DownloadItem(Track(id = "a", title = "Canción", artist = "A"), DownloadStatus.WAITING_FOR_WIFI)
+        val index = File(dir, "downloads.json")
+        val legacy = org.json.JSONArray().put(waiting.toJson()).toString(2)
+        index.writeText(legacy)
+        val store = DownloadStore(baseDir = dir)
+        val loaded = store.loadAll().getValue("a")
+        store.save(loaded)
+        assertEquals(legacy, index.readText())
+        store.save(loaded.copy(status = DownloadStatus.FAILED))
+        assertTrue(index.length() < legacy.toByteArray().size)
+        val restored = DownloadStore(baseDir = dir).loadAll().getValue("a")
+        assertEquals(DownloadStatus.FAILED, restored.status)
+        assertEquals("Canción", restored.track.title)
+    }
+
+    @Test fun largeBatchSurvivesWifiLossRestartAndResumeWithNoDuplicates() {
+        val dir = tempFolder.newFolder("network")
+        val tracks = List(1_000) { Track("id-$it", "Song $it", "Artist", animatedArtworkUrl = "motion-$it") }
+        val queue = downloadCandidates(tracks + tracks, emptyMap()).mapIndexed { i, track ->
+            DownloadItem(track, if (i % 2 == 0) DownloadStatus.QUEUED else DownloadStatus.DOWNLOADING)
+        }
+        val waiting = queue.mapNotNull { it.onNetworkChange(false) }
+        assertEquals(1_000, waiting.size)
+        assertTrue(waiting.none { it.onNetworkChange(false) != null })
+        DownloadStore(baseDir = dir).saveAll(waiting)
+        val saved = DownloadStore(baseDir = dir).loadAll()
+        val resumed = saved.values.mapNotNull { it.onNetworkChange(true) }
+        assertEquals(tracks.map { it.id }, resumed.map { it.track.id })
+        assertEquals(tracks.map { it.animatedArtworkUrl }, resumed.map { it.track.animatedArtworkUrl })
+        assertTrue(resumed.all { it.status == DownloadStatus.QUEUED && it.onNetworkChange(true) == null })
+        assertTrue(downloadCandidates(tracks, saved).isEmpty())
+    }
+
+    @Test fun connectivityNeverRestartsManualPausesOrTerminalItems() {
+        val track = Track("one", "One", "A")
+        for (state in listOf(DownloadStatus.PAUSED, DownloadStatus.COMPLETED, DownloadStatus.FAILED)) {
+            val item = DownloadItem(track, state)
+            assertNull(item.onNetworkChange(false))
+            assertNull(item.onNetworkChange(true))
+        }
+    }
 }

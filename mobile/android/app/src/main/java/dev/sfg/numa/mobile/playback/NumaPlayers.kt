@@ -20,12 +20,14 @@
 package dev.sfg.numa.mobile.playback
 
 import android.content.Context
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.MediaSource
@@ -84,6 +86,16 @@ internal fun buildNumaPlayer(
         .setLoadControl(loadControl)
         .build()
         .apply {
+            addAnalyticsListener(object : AnalyticsListener {
+                override fun onAudioUnderrun(
+                    eventTime: AnalyticsListener.EventTime,
+                    bufferSize: Int,
+                    bufferSizeMs: Long,
+                    elapsedSinceLastFeedMs: Long,
+                ) {
+                    Log.w("NumaPlayback", "Audio underrun: buffer=${bufferSizeMs}ms, lastFeed=${elapsedSinceLastFeedMs}ms")
+                }
+            })
             // Give Media3 room to prepare upcoming periods while the active deck is playing.
             setPreloadConfiguration(ExoPlayer.PreloadConfiguration(5_000_000L))
             setAudioAttributes(NUMA_AUDIO_ATTRIBUTES, handlesAudioFocus)

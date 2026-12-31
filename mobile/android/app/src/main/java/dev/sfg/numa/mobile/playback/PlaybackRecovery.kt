@@ -29,12 +29,17 @@ import androidx.media3.common.util.UnstableApi
 internal class PlaybackRecovery(
     private val resolver: YouTubeStreamResolver,
     private val streams: PlayerStreams,
+    private val streamCache: StreamCache,
     private val postWarning: (String) -> Unit,
 ) {
     /** Stream refreshes already spent per media id, cleared when the queue moves on. */
     private val retried = mutableMapOf<String, Int>()
+    private val retriedMalformed = mutableSetOf<String>()
 
-    fun onMediaItemTransition() = retried.clear()
+    fun onMediaItemTransition() {
+        retried.clear()
+        retriedMalformed.clear()
+    }
 
     fun recover(player: Player, error: PlaybackException) {
         val failedItem = player.currentMediaItem
@@ -69,6 +74,17 @@ internal class PlaybackRecovery(
         }
         if (MediaItemMapper.requiresAuthenticatedHls(failedUri)) {
             Log.e(TAG, "Playback failed after authenticated HLS fallback", error)
+            return
+        }
+        if (MediaItemMapper.isNumaUri(failedUri) && isMalformedPlaybackContainer(error)) {
+            // A fully cached item may fail without ever consulting the resolver.
+            streamCache.discard(failedUri)
+            if (retriedMalformed.add(mediaId)) {
+                val position = player.currentPosition.coerceAtLeast(0)
+                Log.w(TAG, "Retrying rejected audio at ${position}ms without its previous cache", error)
+                player.seekTo(player.currentMediaItemIndex, position)
+                player.prepare()
+            }
             return
         }
         // Resolution failed outright. Retrying on its own only extends the spinner; an

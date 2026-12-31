@@ -185,6 +185,38 @@ class ArtworkRepositoryTest {
     }
 
     @Test
+    fun stillOnlyResultIsRetriedAfterReconnect() = runBlocking {
+        val still = "https://example.test/artwork.jpg"
+        val animated = "https://example.test/artwork.m3u8"
+        var connection: Long? = 1L
+        var providerVideo = ""
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            val body = if (chain.request().url.host == "artwork.boidu.dev") {
+                JSONObject().put("name", espresso.title).put("artist", espresso.artist)
+                    .put("static", still).put("animated", providerVideo).toString()
+            } else "{}"
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("Test response").body(body.toResponseBody()).build()
+        }.build()
+        val repository = ArtworkRepository(http, validatedConnection = { connection })
+
+        assertEquals(still, repository.artwork(espresso)?.staticUrl)
+        assertEquals(false, repository.cachedMotionArtwork(espresso))
+        val callsBeforeDisconnect = requests.get()
+        connection = null
+        assertNull(repository.artwork(espresso))
+        assertEquals(callsBeforeDisconnect, requests.get())
+
+        connection = 2L
+        providerVideo = animated
+        assertNull(repository.cachedMotionArtwork(espresso))
+        assertEquals(animated, repository.artwork(espresso)?.videoUrl)
+        assertEquals(true, repository.cachedMotionArtwork(espresso))
+    }
+
+    @Test
     fun staticCoverUrlsKeepProviderOrderAndSkipMotionOnlyResults() = runBlocking {
         val m8tecCover = "https://example.test/m8tec.jpg"
         val boiduCover = "https://example.test/boidu.jpg"

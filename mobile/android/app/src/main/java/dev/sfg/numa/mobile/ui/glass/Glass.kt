@@ -21,10 +21,12 @@ package dev.sfg.numa.mobile.ui.glass
 
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.os.Trace
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -121,8 +123,11 @@ class GlassScene internal constructor(
     internal val chromeBlur: Dp,
 ) {
     internal var snapshotConsumers by mutableStateOf(0)
+    internal var artworkConsumers by mutableIntStateOf(0)
     internal var snapshotOnly = false
     internal val snapshotCache = GlassSnapshotCache()
+    internal val artworkSnapshotCache = GlassSnapshotCache()
+    internal var washRevision = 0L
     internal var sceneRevision = 0L
     internal var animationTick: State<Long>? = null
     internal var washBlurRadius = Float.NaN
@@ -190,7 +195,12 @@ private fun Modifier.recordInto(scene: GlassScene, wash: Boolean) = this
         }
         if (wash || scene.snapshotConsumers > 0) scene.animationTick?.value
         val layer = if (wash) scene.wash else scene.scene
-        layer.record { this@drawWithContent.drawContent() }
+        Trace.beginSection(if (wash) "NumaArtwork.recordGlassWash" else "NumaArtwork.recordGlassScene")
+        try {
+            layer.record { this@drawWithContent.drawContent() }
+        } finally {
+            Trace.endSection()
+        }
         // Resolve the backdrop once per source at reduced resolution. Every pane reuses
         // this GPU texture; never read pixels back to the CPU or blur once per list item.
         val sample = if (wash) scene.washSample else scene.sceneSample
@@ -214,7 +224,10 @@ private fun Modifier.recordInto(scene: GlassScene, wash: Boolean) = this
                 scale(1f / scene.downscale, pivot = Offset.Zero) { drawLayer(layer) }
             }
         }
-        if (wash) scene.washRecorded = true else {
+        if (wash) {
+            scene.washRecorded = true
+            scene.washRevision++
+        } else {
             scene.sceneRecorded = true
             scene.sceneRevision++
         }

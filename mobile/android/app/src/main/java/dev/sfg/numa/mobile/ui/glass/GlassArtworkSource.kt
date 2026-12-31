@@ -2,6 +2,7 @@ package dev.sfg.numa.mobile.ui.glass
 
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.os.Trace
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -44,8 +45,20 @@ internal fun Modifier.glassArtworkSource(priority: Int = 10): Modifier = compose
     onGloballyPositioned {
         source.bounds = Rect(it.positionOnScreen(), Size(it.size.width.toFloat(), it.size.height.toFloat()))
     }.drawWithContent {
-        full.record { this@drawWithContent.drawContent() }
-        drawLayer(full)
+        // The player's normal transport uses translucent controls, not live blur.
+        // Menus still capture the full scene, including the directly drawn backdrop.
+        if (scene.snapshotOnly && scene.artworkConsumers == 0) {
+            source.recorded = false
+            drawContent()
+            return@drawWithContent
+        }
+        Trace.beginSection("NumaArtwork.recordGlassArtwork")
+        try {
+            full.record { this@drawWithContent.drawContent() }
+            drawLayer(full)
+        } finally {
+            Trace.endSection()
+        }
         val radius = DesktopGlass.BlurRadius.toPx() / source.scale
         if (radius != source.blurRadius) {
             sample.renderEffect = RenderEffect.createChainEffect(
@@ -54,9 +67,12 @@ internal fun Modifier.glassArtworkSource(priority: Int = 10): Modifier = compose
             ).asComposeRenderEffect()
             source.blurRadius = radius
         }
-        sample.record(IntSize(ceil(size.width / source.scale).toInt().coerceAtLeast(1),
-            ceil(size.height / source.scale).toInt().coerceAtLeast(1))) {
-            scale(1f / source.scale, pivot = Offset.Zero) { drawLayer(full) }
+        val sampleSize = IntSize(ceil(size.width / source.scale).toInt().coerceAtLeast(1),
+            ceil(size.height / source.scale).toInt().coerceAtLeast(1))
+        if (sample.size != sampleSize) {
+            sample.record(sampleSize) {
+                scale(1f / source.scale, pivot = Offset.Zero) { drawLayer(full) }
+            }
         }
         source.recorded = true
     }
@@ -68,7 +84,12 @@ internal fun DrawScope.drawGlassArtwork(scene: GlassScene, here: Offset, owner: 
     for (source in scene.artworkSources.sortedBy { it.priority }) {
         if (!glassArtworkMatchesOwner(source.owner, owner) || !source.recorded || !source.bounds.overlaps(pane)) continue
         translate(source.bounds.left - here.x, source.bounds.top - here.y) {
-            scale(source.scale, pivot = Offset.Zero) { drawLayer(source.sample) }
+            Trace.beginSection("NumaArtwork.drawGlassArtwork")
+            try {
+                scale(source.scale, pivot = Offset.Zero) { drawLayer(source.sample) }
+            } finally {
+                Trace.endSection()
+            }
         }
         drawn = true
     }

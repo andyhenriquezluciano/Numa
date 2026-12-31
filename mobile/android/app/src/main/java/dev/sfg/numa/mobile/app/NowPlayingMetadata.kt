@@ -19,6 +19,8 @@
 
 package dev.sfg.numa.mobile.app
 
+import dev.sfg.numa.mobile.model.creditedArtists
+
 import dev.sfg.numa.mobile.NumaGraph
 import dev.sfg.numa.mobile.artwork.TrackArtwork
 import dev.sfg.numa.mobile.model.Artist
@@ -77,14 +79,18 @@ internal class NowPlayingMetadata(
             combine(
                 targetPlayback.map { it.currentTrack },
                 graph.downloads.downloads,
-            ) { track, downloaded -> track to track?.id?.let(downloaded::get) }
+                graph.networkMonitor.validatedConnection,
+            ) { track, downloaded, connection -> Triple(track, track?.id?.let(downloaded::get), connection) }
                 .distinctUntilChanged { old, new ->
                     old.first?.id == new.first?.id &&
+                        old.first?.animatedArtworkUrl == new.first?.animatedArtworkUrl &&
+                        old.first?.animatedArtworkVerticalUrl == new.first?.animatedArtworkVerticalUrl &&
+                        old.third == new.third &&
                         old.second?.cachedAnimatedArtworkUrl == new.second?.cachedAnimatedArtworkUrl &&
                         old.second?.track?.artworkUrl == new.second?.track?.artworkUrl &&
                         old.second?.cachedAnimatedArtworkVerticalUrl == new.second?.cachedAnimatedArtworkVerticalUrl
                 }
-                .collectLatest { (track, downloaded) ->
+                .collectLatest { (track, downloaded, connection) ->
                     mutableArtwork.value = when {
                         track == null -> null
                         // The user's own cover and loop, never an online lookup.
@@ -102,7 +108,11 @@ internal class NowPlayingMetadata(
                             TrackArtwork(track.id, dev.sfg.numa.mobile.download.OfflineArtwork.usableArtworkUrl(track.artworkUrl), track.animatedArtworkUrl, track.animatedArtworkVerticalUrl)
                         else -> {
                             val fallback = TrackArtwork(track.id, graph.downloads.artworkUri(track))
-                            mutableArtwork.value = fallback
+                            if (connection == null) {
+                                mutableArtwork.value = fallback
+                                return@collectLatest
+                            }
+                            mutableArtwork.value = fallback.copy(resolving = true)
                             delay(250)
                             val resolved = graph.artwork.artwork(track)
                             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -130,11 +140,9 @@ internal class NowPlayingMetadata(
                         mutableArtistCredits.value = null
                         return@collectLatest
                     }
-                    val existing = track.artists
-                        .filter { it.id.isNotBlank() }
-                        .distinctBy { it.id }
+                    val existing = track.creditedArtists()
                     mutableArtistCredits.value = track.id to existing
-                    if (!track.playbackSource.equals("youtube", ignoreCase = true) || existing.size > 1) {
+                    if (!track.playbackSource.equals("youtube", ignoreCase = true) || (existing.size > 1 && existing.all { it.id.isNotBlank() })) {
                         return@collectLatest
                     }
                     delay(250)
@@ -142,7 +150,17 @@ internal class NowPlayingMetadata(
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { emptyList() }
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (resolved.isNotEmpty()) mutableArtistCredits.value = track.id to resolved
+                    if (resolved.isNotEmpty()) {
+                        val byName = resolved.associateBy { it.name.trim().lowercase(java.util.Locale.ROOT) }
+                        val credits = if (track.artists.isEmpty()) resolved else existing.map { credit ->
+                            val fresh = byName[credit.name.trim().lowercase(java.util.Locale.ROOT)]
+                            if (fresh == null) credit else credit.copy(
+                                id = fresh.id.ifBlank { credit.id },
+                                artworkUrl = credit.artworkUrl.ifBlank { fresh.artworkUrl },
+                            )
+                        } + resolved.filter { fresh -> existing.none { it.name.trim().equals(fresh.name.trim(), true) } }
+                        mutableArtistCredits.value = track.id to credits
+                    }
                 }
         }
     }

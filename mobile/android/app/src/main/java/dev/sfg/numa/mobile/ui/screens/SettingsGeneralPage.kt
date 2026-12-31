@@ -16,9 +16,11 @@ internal fun AccountSettingsPage(
     onSignIn: () -> Unit,
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
+    onResetMetrics: (() -> Unit)?,
+    resetMetricsOnAccount: Boolean,
 ) {
     SectionLabel(uiText("NÜMA account", "Cuenta de NÜMA"))
-    SettingsPanel { NumaAccountSettingsCard() }
+    SettingsPanel { NumaAccountSettingsCard(onResetMetrics, resetMetricsOnAccount) }
     SectionLabel("YouTube Music")
     AccountCard(auth, onSignIn, onSwitchAccount, onSignOut)
     SectionLabel(uiText("History", "Historial"), 2)

@@ -148,11 +148,7 @@ fun CatalogCard(item: CatalogItem, onClick: () -> Unit, modifier: Modifier = Mod
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(cornerRadius))
         ) {
-            if (item is CatalogItem.Collection) {
-                PlaylistArtwork(item.playlist.id, item.title, item.artworkUrl, Modifier.fillMaxSize())
-            } else {
-                dev.sfg.numa.mobile.ui.components.CatalogArtwork(item, Modifier.fillMaxSize(), artworkRadius)
-            }
+            CatalogArtwork(item, Modifier.fillMaxSize(), artworkRadius, thumbnailSize = 140.dp)
         }
         Spacer(Modifier.height(8.dp))
         Row(
@@ -240,7 +236,7 @@ fun TopPickCard(item: CatalogItem, onClick: () -> Unit, modifier: Modifier = Mod
             .aspectRatio(0.85f)
             .bounceClickable(RoundedCornerShape(18.dp), pressedScale = 0.95f, onClick = onClick),
     ) {
-        dev.sfg.numa.mobile.ui.components.CatalogArtwork(item, Modifier.fillMaxSize(), 0)
+        CatalogArtwork(item, Modifier.fillMaxSize(), 0, thumbnailSize = 236.dp)
         Box(
             Modifier
                 .fillMaxSize()

@@ -38,7 +38,6 @@ internal fun SettingsUpdateRow(state: UpdateState, onCheck: () -> Unit) {
         subtitle = subtitle,
         icon = Icons.Rounded.SystemUpdate,
         iconTint = currentRosePine()?.GoldInk ?: SettingsStyle.TileIcon,
-        enabled = enabled,
         help = null,
         modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onCheck),
     ) {

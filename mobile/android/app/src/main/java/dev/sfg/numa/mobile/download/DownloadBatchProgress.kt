@@ -5,12 +5,21 @@ data class DownloadBatchProgress(val completed: Int = 0, val total: Int = 0, val
 }
 
 internal fun downloadBatchProgress(ids: Set<String>, downloads: Map<String, DownloadItem>): DownloadBatchProgress {
-    val items = ids.mapNotNull(downloads::get)
-    return DownloadBatchProgress(
-        completed = items.count { it.status == DownloadStatus.COMPLETED },
-        total = items.size,
-        failed = items.count { it.status == DownloadStatus.FAILED },
-        pending = items.count { it.isDownloading },
-        waitingForWifi = items.count { it.status == DownloadStatus.WAITING_FOR_WIFI },
-    )
+    var completed = 0
+    var total = 0
+    var failed = 0
+    var pending = 0
+    var waiting = 0
+    for (id in ids) {
+        val item = downloads[id] ?: continue
+        total++
+        when (item.status) {
+            DownloadStatus.COMPLETED -> completed++
+            DownloadStatus.FAILED -> failed++
+            DownloadStatus.WAITING_FOR_WIFI -> waiting++
+            else -> Unit
+        }
+        if (item.isDownloading) pending++
+    }
+    return DownloadBatchProgress(completed, total, failed, pending, waiting)
 }

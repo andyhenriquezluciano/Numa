@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.sfg.numa.mobile.local.isLocalPlaylistId
 import coil3.compose.AsyncImage
@@ -39,6 +41,7 @@ internal fun PlaylistArtwork(
     modifier: Modifier = Modifier,
     fullView: Boolean = false,
     shape: Shape = if (fullView) RectangleShape else RoundedCornerShape(14.dp),
+    thumbnailSize: Dp? = null,
 ) {
     val local = isLocalPlaylistId(id)
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -63,19 +66,27 @@ internal fun PlaylistArtwork(
     val episodes = identity == "SE"
     val showArtwork = automaticCover.isNotBlank() || !customCover.isNullOrBlank() || artwork.isNotBlank() && (local || !isGeneratedPlaylistPlaceholder(artwork)) && !liked && !episodes
     if (showArtwork) {
-        val candidates = remember(artwork, fullView) {
-            dev.sfg.numa.mobile.artwork.artworkCandidates(artwork, if (fullView) 1200 else 600)
+        val thumbnailPixels = thumbnailSize?.let { size -> with(LocalDensity.current) { size.roundToPx() } }
+        val sourcePixels = if (fullView) 1200 else thumbnailPixels ?: 600
+        val candidates = remember(artwork, sourcePixels) {
+            dev.sfg.numa.mobile.artwork.artworkCandidates(artwork, sourcePixels)
         }
         var attempt by remember(candidates) { mutableIntStateOf(0) }
         val candidate = candidates.getOrNull(attempt).orEmpty()
         Box(modifier.clip(shape).background(Color(0xFF14171A)), contentAlignment = Alignment.Center) {
             if (candidate.isNotBlank()) {
-                val request = ImageRequest.Builder(context).data(candidate).crossfade(150).apply {
-                    if (automaticCover.isNotBlank()) {
-                        decoderFactory(coil3.decode.BitmapFactoryDecoder.Factory())
-                        memoryCacheKey("playlist-still:$candidate")
-                    }
-                }.build()
+                val useStillCover = automaticCover.isNotBlank()
+                val request = remember(context, candidate, useStillCover, thumbnailPixels) {
+                    ImageRequest.Builder(context).data(candidate)
+                        .crossfade(if (thumbnailPixels == null) 150 else 0)
+                        .apply {
+                            if (thumbnailPixels != null) size(thumbnailPixels, thumbnailPixels)
+                            if (useStillCover) {
+                                decoderFactory(coil3.decode.BitmapFactoryDecoder.Factory())
+                                memoryCacheKey("playlist-still:$candidate")
+                            }
+                        }.build()
+                }
                 AsyncImage(
                     model = request,
                     contentDescription = title,

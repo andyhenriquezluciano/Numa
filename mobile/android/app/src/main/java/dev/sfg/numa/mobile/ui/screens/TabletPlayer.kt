@@ -51,7 +51,6 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,7 +59,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -80,7 +78,6 @@ fun TabletPlayerBody(
     targets: PlaybackTargetState,
     lyrics: LoadState<List<dev.sfg.numa.mobile.model.LyricLine>>,
     /** Sampled by the caller from the full-bleed backdrop so both agree on the colour. */
-    lyricAccent: Color,
     /** The framed cover's bounds; on a tablet this, not the backdrop, is the cover you see. */
     onCoverBounds: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     transition: TransitionMarker?,
@@ -133,14 +130,7 @@ fun TabletPlayerBody(
     Column(Modifier.fillMaxSize()) {
         PlayerTopHandle(onDismiss = onBack, modifier = modifier)
         val activeProgress = mixProgress ?: 0f
-        val incomingTrack = remember(playback.queue, transition?.incomingTrackId) {
-            val id = transition?.incomingTrackId
-            if (id.isNullOrBlank()) null else playback.queue.firstOrNull { it.id == id }
-        }
-        val outgoingTrack = remember(playback.queue, transition?.trackId, track) {
-            val id = transition?.trackId
-            if (id.isNullOrBlank()) track else playback.queue.firstOrNull { it.id == id } ?: track
-        }
+        val (incomingTrack, outgoingTrack) = rememberMixTracks(playback.queue, transition, track)
 
         val panelContent: @Composable () -> Unit = {
                         if (panel == PlayerPanel.QUEUE) {
@@ -169,7 +159,6 @@ fun TabletPlayerBody(
                                     songId = track.id,
                                     onSeek = onSeek,
                                     contentPadding = PaddingValues(vertical = if (compact) 8.dp else 24.dp),
-                                    accent = lyricAccent,
                                 )
 
                                 LoadState.Loading -> LyricsNotice(uiText("Finding lyrics…", "Buscando letras…"), isLoading = true, loadingHorizontalPadding = 0.dp)

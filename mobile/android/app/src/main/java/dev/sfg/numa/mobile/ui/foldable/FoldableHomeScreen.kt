@@ -39,7 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.sfg.numa.mobile.auth.AuthState
 import dev.sfg.numa.mobile.download.DownloadItem
-import dev.sfg.numa.mobile.download.DownloadStatus
+import dev.sfg.numa.mobile.ui.screens.completedTracks
 import dev.sfg.numa.mobile.library.isItemHidden
 import dev.sfg.numa.mobile.library.isPlaylistHidden
 import dev.sfg.numa.mobile.model.BuiltInHomeSection
@@ -50,16 +50,13 @@ import dev.sfg.numa.mobile.model.LibrarySnapshot
 import dev.sfg.numa.mobile.model.LoadState
 import dev.sfg.numa.mobile.model.NumaSettings
 import dev.sfg.numa.mobile.model.Track
-import dev.sfg.numa.mobile.ui.components.CatalogSectionBottomSheet
 import dev.sfg.numa.mobile.ui.components.LoadingSkeleton
-import dev.sfg.numa.mobile.ui.screens.homeItemKey
-
-data class FoldableSheetState(
-    val title: String,
-    val initialItems: List<CatalogItem>,
-    val browseId: String = "",
-    val params: String = "",
-)
+import dev.sfg.numa.mobile.ui.screens.HomeSectionSheetState
+import dev.sfg.numa.mobile.ui.screens.HomeCatalogSheet
+import dev.sfg.numa.mobile.ui.screens.playHomeItem
+import dev.sfg.numa.mobile.ui.screens.openHomeItem
+import dev.sfg.numa.mobile.ui.screens.extractItemsOfKind
+import dev.sfg.numa.mobile.ui.screens.featuredItems
 
 internal fun catalogItemSubtitle(item: CatalogItem): String =
     when (item) {
@@ -69,15 +66,6 @@ internal fun catalogItemSubtitle(item: CatalogItem): String =
         is CatalogItem.Performer -> item.artist.subtitle
         is CatalogItem.Category -> item.title
     }
-
-private inline fun <reified T : CatalogItem> extractItemsOfKind(
-    state: LoadState<List<CatalogSection>>,
-    library: LibrarySnapshot? = null,
-): List<T> {
-    if (state !is LoadState.Content) return emptyList()
-    val items = state.value.flatMap { it.items }.filterIsInstance<T>()
-    return if (library != null) items.filterNot { library.isItemHidden(it) } else items
-}
 
 // Foldable-optimized Home screen interface with full-bleed cinematic hero presentation.
 @Composable
@@ -106,77 +94,34 @@ fun FoldableHomeScreen(
     onPlayItem: ((CatalogItem) -> Unit)? = null,
     onPlayCollection: ((String, String) -> Unit)? = null,
 ) {
-    var activeSectionSheet by remember { mutableStateOf<FoldableSheetState?>(null) }
+    var activeSectionSheet by remember { mutableStateOf<HomeSectionSheetState?>(null) }
     var selectedCategory by remember { mutableStateOf(uiText("All", "Todo")) }
     val categories = remember { listOf(uiText("All", "Todo"), uiText("Playlists", "Listas de reproducción"), uiText("Artists", "Artistas"), uiText("Albums", "Álbumes"), uiText("Songs", "Canciones")) }
 
     val playCatalogItem: (CatalogItem) -> Unit = { item ->
-        if (onPlayItem != null) {
-            onPlayItem(item)
-        } else if (onPlayCollection != null) {
-            when (item) {
-                is CatalogItem.Song -> onPlay(item.track)
-                is CatalogItem.Collection -> onPlayCollection(item.playlist.id, item.title)
-                is CatalogItem.Record -> onPlayCollection(item.album.id, item.title)
-                is CatalogItem.Performer -> onPlayCollection(item.artist.id, item.title)
-                is CatalogItem.Category -> onOpenDetail(item.stableId)
-            }
-        } else {
-            when (item) {
-                is CatalogItem.Song -> onPlay(item.track)
-                else -> onOpenDetail(item.stableId)
-            }
-        }
+        playHomeItem(item, onPlay, onOpenDetail, onPlayItem, onPlayCollection)
+    }
+    val openCatalogItem: (CatalogItem) -> Unit = { item -> openHomeItem(item, onPlay, onOpenDetail) }
+    HomeCatalogSheet(activeSectionSheet, onFetchSectionItems, onPlay, playCatalogItem, onOpenDetail) {
+        activeSectionSheet = null
     }
 
-    val openCatalogItem: (CatalogItem) -> Unit = { item ->
-        when (item) {
-            is CatalogItem.Song -> onPlay(item.track)
-            else -> onOpenDetail(item.stableId)
-        }
-    }
-
-    activeSectionSheet?.let { sheet ->
-        CatalogSectionBottomSheet(
-            title = sheet.title,
-            initialItems = sheet.initialItems,
-            browseId = sheet.browseId,
-            params = sheet.params,
-            onFetchFullItems = onFetchSectionItems,
-            onPlay = onPlay,
-            onPlayItem = playCatalogItem,
-            onOpen = onOpenDetail,
-            onDismiss = { activeSectionSheet = null },
-        )
-    }
-
-    val completedDownloads =
-        remember(downloads) {
-            downloads.filter { it.status == DownloadStatus.COMPLETED && it.filePath.isNotBlank() }
-        }
-    val downloadedTracks: List<Track> =
-        remember(completedDownloads) { completedDownloads.map { it.track } }
+    val downloadedTracks = remember(downloads) { completedTracks(downloads) }
     val effectiveOffline = isOffline
+    val artists = remember(downloadedTracks) {
+        downloadedTracks.mapTo(sortedSetOf(String.CASE_INSENSITIVE_ORDER)) { it.artist }
+    }
+    val albums = remember(downloadedTracks) {
+        downloadedTracks.mapTo(sortedSetOf(String.CASE_INSENSITIVE_ORDER)) { it.album }
+    }
+    val albumIds = remember(downloadedTracks) { downloadedTracks.mapTo(hashSetOf()) { it.albumId } }
 
-    // Featured hero items: high-impact showcase items from catalog, playlists, albums, and tracks
-    val featuredHeroItems =
-        remember(state, library) {
-            val fromState =
-                if (state is LoadState.Content) {
-                    state.value
-                        .flatMap { it.items }
-                        .filterNot { library.isItemHidden(it) }
-                        .filter { it.artworkUrl.isNotBlank() }
-                        .distinctBy(::homeItemKey)
-                } else emptyList()
-            val fromPlaylists = library.savedPlaylists.filterNot { library.isPlaylistHidden(it.id) }.map { CatalogItem.Collection(it) }
-            val fromAlbums = library.savedAlbums.map { CatalogItem.Record(it) }
-            val fromTracks = library.likedTracks.map { CatalogItem.Song(it) }
-            (fromState + fromPlaylists + fromAlbums + fromTracks).distinctBy(::homeItemKey).take(6)
-        }
+    val featuredHeroItems = if (effectiveOffline) emptyList() else remember(state, library) {
+        featuredItems(state, library)
+    }
 
     fun seeAll(title: String, items: List<CatalogItem>, browseId: String = "", params: String = ""): () -> Unit =
-        { activeSectionSheet = FoldableSheetState(title, items, browseId, params) }
+        { activeSectionSheet = HomeSectionSheetState(title, items, browseId, params) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -320,9 +265,7 @@ fun FoldableHomeScreen(
                     val downloadedArtists =
                         library.savedArtists
                             .filter { artist ->
-                                downloadedTracks.any {
-                                    it.artist.equals(artist.name, ignoreCase = true)
-                                }
+                                artist.name in artists
                             }
                             .map { CatalogItem.Performer(it) }
 
@@ -336,10 +279,7 @@ fun FoldableHomeScreen(
                     val downloadedAlbums =
                         library.savedAlbums
                             .filter { album ->
-                                downloadedTracks.any {
-                                    it.albumId == album.id ||
-                                        it.album.equals(album.title, ignoreCase = true)
-                                }
+                                album.id in albumIds || album.title in albums
                             }
                             .map { CatalogItem.Record(it) }
 

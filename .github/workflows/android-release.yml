@@ -1,16 +1,17 @@
 name: Android Release
 
-# Only a v<versionName>-mobile tag starts this workflow.
+# A version tag publishes. A manual run only prepares signed assets for review.
 on:
   push:
     tags: ['v*-mobile']
+  workflow_dispatch:
 
 concurrency:
   group: android-release-${{ github.ref_name }}
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify-tag:
@@ -18,20 +19,25 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.check.outputs.version }}
+      release_tag: ${{ steps.check.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Match tag to versionName
+      - name: Read versionName and verify release tag
         id: check
         run: |
           set -euo pipefail
           version="$(sed -n "s/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" mobile/android/app/build.gradle)"
           test -n "$version"
-          if [[ "$GITHUB_REF_NAME" != "v${version}-mobile" ]]; then
+          mobile_tag="v${version}-mobile"
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "$mobile_tag" ]]; then
             echo "Tag $GITHUB_REF_NAME does not match versionName $version (expected v${version}-mobile)." >&2
             exit 1
           fi
+          release_tag="v${version}"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then release_tag="$mobile_tag"; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build and test APK
@@ -122,6 +128,7 @@ jobs:
       - name: Package APK, mapping and update metadata
         env:
           VERSION: ${{ needs.verify-tag.outputs.version }}
+          RELEASE_TAG: ${{ needs.verify-tag.outputs.release_tag }}
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -135,12 +142,14 @@ jobs:
           mkdir -p release-assets
           cp "$apk_source" "release-assets/$apk_name"
           cp "$mapping_source" "release-assets/Numa-${VERSION}.mapping.txt"
-          apk_url="https://github.com/${RELEASE_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${apk_name}"
+          apk_url="https://github.com/${RELEASE_REPOSITORY}/releases/download/${RELEASE_TAG}/${apk_name}"
           sha256="$(sha256sum "release-assets/$apk_name" | awk '{print $1}')"
           published_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           node scripts/generate-android-update-metadata.mjs \
             "$VERSION" "$version_code" "$apk_url" "$sha256" "$published_at" \
             mobile/release-notes.md > release-assets/latest-android.json
+          cp mobile/release-notes.md release-assets/notes.md
+          printf '\n<!-- android-version-code: %s -->\n' "$version_code" >> release-assets/notes.md
           (
             cd release-assets
             find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 \
@@ -153,10 +162,11 @@ jobs:
           name: release-android
           path: release-assets/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   publish:
     name: Publish to GitHub Releases
+    if: github.event_name == 'push'
     needs: [verify-tag, build]
     runs-on: ubuntu-24.04
     permissions:
@@ -164,8 +174,6 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-
       - name: Download release assets
         uses: actions/download-artifact@v4
         with:
@@ -176,14 +184,12 @@ jobs:
         env:
           VERSION: ${{ needs.verify-tag.outputs.version }}
         run: |
-          version_code="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' mobile/android/app/build.gradle)"
-          cp mobile/release-notes.md release-assets/notes.md
-          printf '\n<!-- android-version-code: %s -->\n' "$version_code" >> release-assets/notes.md
-          release_args=("$GITHUB_REF_NAME" release-assets/*.apk release-assets/latest-android.json --repo "$GITHUB_REPOSITORY" \
+          apk="release-assets/Numa-${VERSION}.apk#NÜMA ${VERSION}.Apk"
+          release_args=("$GITHUB_REF_NAME" "$apk" --repo "$GITHUB_REPOSITORY" \
             --title "NÜMA $VERSION" --notes-file release-assets/notes.md)
           if [[ "$VERSION" == *-* ]]; then release_args+=(--prerelease); fi
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" release-assets/*.apk release-assets/latest-android.json --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$GITHUB_REF_NAME" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
               --title "NÜMA $VERSION" --notes-file release-assets/notes.md
           else

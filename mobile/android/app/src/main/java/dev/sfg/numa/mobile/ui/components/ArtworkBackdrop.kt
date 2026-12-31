@@ -34,10 +34,11 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
@@ -106,37 +107,36 @@ fun ArtworkBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-
-            .drawBehind {
-                val phase = if (animated && idleClock != null) {
-                    val loop = (idleClock.value % 24_000_000_000L) / 24_000_000_000.0
-                    (0.5 - 0.5 * kotlin.math.cos(loop * 2.0 * kotlin.math.PI)).toFloat()
-                } else drift.value
+            .drawWithCache {
+                // Cache the shaders by palette and size. Only their positions change during drift.
                 val accent = tint.value
-                val glow = GLOW_ALPHA
-
-                drawRect(Brush.verticalGradient(listOf(crown.value, core.value, base.value)))
-
-                // Two offset radial pools, one warm and one cool, sliding past each other.
-                val top = Offset(size.width * (0.22f + 0.30f * phase), size.height * (0.10f + 0.12f * phase))
-                val low = Offset(size.width * (0.80f - 0.28f * phase), size.height * (0.74f - 0.14f * phase))
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(accent.copy(alpha = glow), Color.Transparent),
-                        center = top,
-                        radius = size.maxDimension * 0.72f,
-                    ),
+                val wash = Brush.verticalGradient(listOf(crown.value, core.value, base.value))
+                val warm = Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = GLOW_ALPHA), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = size.maxDimension * 0.72f,
                 )
-                drawRect(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            lerp(base.value, accent, 0.35f).copy(alpha = glow * 0.8f),
-                            Color.Transparent,
-                        ),
-                        center = low,
-                        radius = size.maxDimension * 0.66f,
+                val cool = Brush.radialGradient(
+                    colors = listOf(
+                        lerp(base.value, accent, 0.35f).copy(alpha = GLOW_ALPHA * 0.8f),
+                        Color.Transparent,
                     ),
+                    center = Offset.Zero,
+                    radius = size.maxDimension * 0.66f,
                 )
+                onDrawBehind {
+                    val phase = if (animated && idleClock != null) {
+                        val loop = (idleClock.value % 24_000_000_000L) / 24_000_000_000.0
+                        (0.5 - 0.5 * kotlin.math.cos(loop * 2.0 * kotlin.math.PI)).toFloat()
+                    } else drift.value
+                    drawRect(wash)
+                    val top = Offset(size.width * (0.22f + 0.30f * phase), size.height * (0.10f + 0.12f * phase))
+                    val low = Offset(size.width * (0.80f - 0.28f * phase), size.height * (0.74f - 0.14f * phase))
+                    // The canvas moves the shader. Counter-translate each rectangle to keep
+                    // its screen bounds and its size (the brush's cache key) constant.
+                    translate(top.x, top.y) { drawRect(warm, topLeft = -top, size = size) }
+                    translate(low.x, low.y) { drawRect(cool, topLeft = -low, size = size) }
+                }
             },
     )
 }

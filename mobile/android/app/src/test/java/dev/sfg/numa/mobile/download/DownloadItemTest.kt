@@ -21,7 +21,6 @@ package dev.sfg.numa.mobile.download
 
 import dev.sfg.numa.mobile.model.Track
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownloadItemTest {
@@ -53,44 +52,10 @@ class DownloadItemTest {
             cachedAnimatedArtworkVerticalUrl = "https://example.com/art-vertical.mp4",
             animatedArtworkBytesDownloaded = 7340032L,
             downloadedAtMs = 1700000000000L,
-            errorMessage = "",
+            errorMessage = "saved error",
+            sourceVideoId = "source_456",
         )
 
-        val json = item.toJson()
-        val restored = DownloadItem.fromJson(json)
-
-        assertEquals("track_123", restored.track.id)
-        assertEquals("Test Song", restored.track.title)
-        assertEquals("Test Artist", restored.track.artist)
-        assertEquals("Test Album", restored.track.album)
-        assertEquals("https://example.com/art.jpg", restored.track.artworkUrl)
-        assertEquals("https://example.com/art.m3u8", restored.track.animatedArtworkUrl)
-        assertEquals("https://example.com/art-vertical.mp4", restored.track.animatedArtworkVerticalUrl)
-        assertEquals(180000L, restored.track.durationMs)
-        assertEquals(DownloadStatus.COMPLETED, restored.status)
-        assertEquals(5242880L, restored.bytesDownloaded)
-        assertEquals("/path/to/downloaded/track.opus", restored.filePath)
-        assertEquals("audio/opus", restored.mimeType)
-        assertEquals("https://example.com/art-1080p.m3u8", restored.cachedAnimatedArtworkUrl)
-        assertEquals("https://example.com/art-vertical.mp4", restored.cachedAnimatedArtworkVerticalUrl)
-        assertEquals(7340032L, restored.animatedArtworkBytesDownloaded)
-        assertTrue(restored.isFinished)
-    }
-
-    @Test
-    fun downloadStatusHelperProperties() {
-        val queued = DownloadItem(
-            track = Track(id = "1", title = "T", artist = "A"),
-            status = DownloadStatus.QUEUED,
-        )
-        assertTrue(queued.isDownloading)
-        assertTrue(!queued.isFinished)
-
-        val finished = DownloadItem(
-            track = Track(id = "2", title = "T2", artist = "A2"),
-            status = DownloadStatus.COMPLETED,
-        )
-        assertTrue(finished.isFinished)
-        assertTrue(!finished.isDownloading)
+        assertEquals(item, DownloadItem.fromJson(item.toJson()))
     }
 }

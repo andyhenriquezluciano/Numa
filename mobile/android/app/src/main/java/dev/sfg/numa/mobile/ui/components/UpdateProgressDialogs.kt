@@ -76,10 +76,11 @@ internal fun Modifier.updateDialogPane(): Modifier =
     padding(16.dp)
         .widthIn(max = 440.dp)
         .fillMaxWidth()
+        .clip(RoundedCornerShape(20.dp))
         .glassPane(RoundedCornerShape(20.dp), GlassTone.OVERLAY)
 
 @Composable
-internal fun UpdateProgressDialog(version: String, installing: Boolean, onHide: () -> Unit) {
+internal fun UpdateInstallingDialog(version: String, onHide: () -> Unit) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 0.92f,
@@ -94,6 +95,7 @@ internal fun UpdateProgressDialog(version: String, installing: Boolean, onHide: 
     GlassDialog(
         onDismissRequest = {},
         properties = DialogProperties(usePlatformDefaultWidth = false),
+        artworkOnlyBackdrop = true,
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -122,8 +124,7 @@ internal fun UpdateProgressDialog(version: String, installing: Boolean, onHide: 
                 Spacer(Modifier.height(16.dp))
 
                 Text(
-                    if (installing) uiText("Updating NÜMA", "Actualizando NÜMA")
-                    else uiText("Downloading update", "Descargando actualización"),
+                    uiText("Updating NÜMA", "Actualizando NÜMA"),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
                 )
@@ -139,8 +140,7 @@ internal fun UpdateProgressDialog(version: String, installing: Boolean, onHide: 
                 Spacer(Modifier.height(12.dp))
 
                 Text(
-                    if (installing) uiText("Android is applying the update. NÜMA may close when it finishes.", "Android está aplicando la actualización. NÜMA puede cerrarse al terminar.")
-                    else uiText("The update will start after the download finishes.", "La actualización se aplicará cuando termine la descarga."),
+                    uiText("Android is applying the update. NÜMA may close when it finishes.", "Android está aplicando la actualización. NÜMA puede cerrarse al terminar."),
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth(),

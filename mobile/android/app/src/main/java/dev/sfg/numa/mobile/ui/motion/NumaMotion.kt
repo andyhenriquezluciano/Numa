@@ -34,6 +34,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.sfg.numa.mobile.ui.scroll.LocalScrollingLazyContent
 import java.util.WeakHashMap
 import kotlinx.coroutines.delay
 
@@ -80,6 +82,7 @@ private object RevealClock {
  * Fades and lifts content in the first time it composes. Siblings composed while the screen is
  * opening cascade by [index]; anything scrolled into view later rises quickly with no delay.
  * The played flag is saveable, so lazy items do not replay when scrolled back into view.
+ * During a drag or fling, content is visible immediately.
  * [cascadeOnScroll] keeps a short stagger for groups that arrive together, such as a rail.
  */
 @Composable
@@ -89,13 +92,17 @@ fun Modifier.riseIn(
     fromScale: Float = 0.97f,
     cascadeOnScroll: Boolean = false,
 ): Modifier {
-    val epoch = RevealClock.epochOf(LocalLifecycleOwner.current)
     var played by rememberSaveable { mutableStateOf(false) }
-    val progress = remember { Animatable(if (played) 1f else 0f) }
+    if (played) return this
+    if (LocalScrollingLazyContent.current()) {
+        SideEffect { played = true }
+        return this
+    }
+    val epoch = RevealClock.epochOf(LocalLifecycleOwner.current)
+    val progress = remember { Animatable(0f) }
     val distancePx = with(LocalDensity.current) { distance.dp.toPx() }
 
     LaunchedEffect(Unit) {
-        if (played) return@LaunchedEffect
         val opening = SystemClock.uptimeMillis() - epoch < NumaMotion.OPENING_WINDOW_MS
         val cap = when {
             opening -> NumaMotion.STAGGER_CAP_MS

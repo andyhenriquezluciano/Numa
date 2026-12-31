@@ -83,30 +83,30 @@ internal fun ReleaseNoteSectionCard(section: ReleaseNoteSection) {
         Column(
             modifier = Modifier.padding(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .background(categoryColor.copy(alpha = 0.16f), RoundedCornerShape(7.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        categoryIcon(section.category),
-                        contentDescription = null,
-                        tint = categoryColor,
-                        modifier = Modifier.size(14.dp),
+            if (!isGenericReleaseNoteTitle(section.title)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .background(categoryColor.copy(alpha = 0.16f), RoundedCornerShape(7.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            categoryIcon(section.category),
+                            contentDescription = null,
+                            tint = categoryColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        section.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (section.title.equals("What's new", ignoreCase = true)) uiText("What's new", "Novedades")
-                    else section.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
-                )
+                Spacer(Modifier.height(8.dp))
             }
-
-            Spacer(Modifier.height(8.dp))
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -145,7 +145,7 @@ fun ReleaseNotesDialog(
     releaseNotes: String = dev.sfg.numa.mobile.MobileChangelog.CURRENT_RELEASE_NOTES,
     onDismiss: () -> Unit,
 ) {
-    val sections = remember(releaseNotes) { parseReleaseNoteSections(releaseNotes) }
+    val sections = remember(releaseNotes) { androidReleaseNoteSections(releaseNotes) }
     val totalChanges = remember(sections) { sections.sumOf { it.items.size } }
 
     GlassDialog(

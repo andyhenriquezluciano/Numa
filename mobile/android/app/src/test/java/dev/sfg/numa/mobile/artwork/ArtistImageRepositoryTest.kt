@@ -27,7 +27,9 @@ class ArtistImageRepositoryTest {
             entered.countDown()
             check(release.await(5, TimeUnit.SECONDS))
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                .code(200).message("OK").body(body.toResponseBody()).build()
+                .code(200).message("OK").body(
+                    body.replace("__artist__", checkNotNull(chain.request().url.queryParameter("s"))).toResponseBody(),
+                ).build()
         }.build())
 
         fun awaitRequest() = check(entered.await(5, TimeUnit.SECONDS))
@@ -116,6 +118,6 @@ class ArtistImageRepositoryTest {
 
     private companion object {
         const val URL = "https://example.com/portrait.jpg"
-        const val PORTRAIT = """{"artists":[{"strArtistThumb":"https://example.com/portrait.jpg"}]}"""
+        const val PORTRAIT = """{"artists":[{"strArtist":"Unrelated artist","strArtistThumb":"https://example.com/wrong.jpg"},{"strArtist":"__artist__","strArtistThumb":"https://example.com/portrait.jpg"}]}"""
     }
 }

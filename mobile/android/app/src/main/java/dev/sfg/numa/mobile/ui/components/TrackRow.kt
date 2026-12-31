@@ -193,6 +193,7 @@ fun TrackRow(
                             Modifier.size(artworkSize),
                             if (compact) 8 else 10,
                             fallbackUrl = dev.sfg.numa.mobile.artwork.trackArtworkFallbackUrl(track),
+                            thumbnailSize = artworkSize,
                         )
                         androidx.compose.animation.AnimatedVisibility(
                             visible = highlighted,

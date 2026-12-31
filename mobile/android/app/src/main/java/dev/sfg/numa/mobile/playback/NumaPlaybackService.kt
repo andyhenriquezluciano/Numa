@@ -47,6 +47,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -99,6 +101,7 @@ class NumaPlaybackService : MediaLibraryService() {
             if (source != null) {
                 NumaWidgetUpdater.onPlayerChanged(this@NumaPlaybackService, source)
                 nowPlaying.updateScrobbling(source)
+                if (source.isPlaying) prefetchAround(source)
             }
             if (source?.isPlaying == true) handler.postDelayed(this, POSITION_SAVE_INTERVAL_MS)
         }
@@ -119,7 +122,7 @@ class NumaPlaybackService : MediaLibraryService() {
         nowPlaying = NowPlayingPublisher(graph, handler, ioScope, streamCache, streams::cached) {
             if (::player.isInitialized) player else null
         }
-        recovery = PlaybackRecovery(streamResolver, streams, graph::postWarning)
+        recovery = PlaybackRecovery(streamResolver, streams, streamCache, graph::postWarning)
         // Caching finishes seconds after the player events that asked for it, so completion has
         // to re-drive prefetch itself, on the main thread because that reads player state.
         streamCache.onCached = {
@@ -188,6 +191,11 @@ class NumaPlaybackService : MediaLibraryService() {
             onHandoff = ::adoptPlayer,
         )
         crossfade.start(player, spare)
+        ioScope.launch(Dispatchers.Main.immediate) {
+            graph.settings.settings.map { it.crossfadeMs > 0 }.distinctUntilChanged().collect {
+                if (authoritativePlayer() === player) crossfade.refreshWatcher()
+            }
+        }
         loadedAudioVariant = graph.streamVariant()
         player.addListener(playbackListener)
         chromecastStreamServer = ChromecastStreamServer(this, graph.http, streamResolver)
@@ -295,6 +303,7 @@ class NumaPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        NumaGraph.from(this).playbackBuffering.value = false
         stopLockScreenWatcher?.invoke()
         stopLockScreenWatcher = null
         handler.removeCallbacksAndMessages(null)
@@ -389,6 +398,8 @@ class NumaPlaybackService : MediaLibraryService() {
     }
     private val playbackListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            NumaGraph.from(this@NumaPlaybackService).playbackBuffering.value =
+                player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
             Log.d(TAG, "onEvents: isPlaying=${player.isPlaying}, state=${player.playbackState}, " +
                 "playWhenReady=${player.playWhenReady}, item=${player.currentMediaItem?.mediaId}, count=${player.mediaItemCount}")
             if (events.containsAny(*STATE_EVENTS)) {
@@ -425,7 +436,11 @@ class NumaPlaybackService : MediaLibraryService() {
             }
         }
 
-        override fun onIsPlayingChanged(isPlaying: Boolean) = savePositionWhilePlaying(isPlaying)
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            savePositionWhilePlaying(isPlaying)
+            crossfade.refreshWatcher()
+            authoritativePlayer()?.let(::prefetchAround)
+        }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             Log.d(TAG, "onMediaItemTransition: item=${mediaItem?.mediaId}, reason=$reason")
@@ -460,6 +475,13 @@ class NumaPlaybackService : MediaLibraryService() {
         NumaSessionCallback.applyLayout(mediaSession, authoritativePlayer() ?: return)
     }
     private fun prefetchAround(player: Player) {
+        // Leave the connection to the active decoder until it has a playback reserve.
+        val buffered = player.bufferedPosition
+        val reachedEnd = player.duration > 0L && buffered >= player.duration
+        if (!player.isPlaying || (!reachedEnd && buffered - player.currentPosition < PREFETCH_RESERVE_MS)) {
+            streamCache.retainOnly(emptyList())
+            return
+        }
         val wanted = (player.currentMediaItemIndex..player.currentMediaItemIndex + 1)
             .filter { it in 0 until player.mediaItemCount }
             .map(player::getMediaItemAt)
@@ -485,6 +507,7 @@ class NumaPlaybackService : MediaLibraryService() {
         private const val QUEUE_LOOKUP_TIMEOUT_MS = 2_000L
         private const val SNAPSHOT_AHEAD = 3
         private const val POSITION_SAVE_INTERVAL_MS = 5_000L
+        private const val PREFETCH_RESERVE_MS = 4_000L
         private val STATE_EVENTS = intArrayOf(
             Player.EVENT_TIMELINE_CHANGED,
             Player.EVENT_MEDIA_ITEM_TRANSITION,

@@ -51,6 +51,25 @@ class CrossfadeEngine(
     private var staged = false
     private var stagedConfig: Config? = null
     private var stagedQueue: List<String> = emptyList()
+    private var checkedTimeline: androidx.media3.common.Timeline? = null
+
+    // A Media3 timeline is immutable. Decoder updates may replace it without
+    // changing queue order, so compare IDs only on a new snapshot.
+    private fun queueChanged(player: Player): Boolean {
+        val timeline = player.currentTimeline
+        if (checkedTimeline === timeline) return false
+        if (player.mediaItemCount != stagedQueue.size ||
+            stagedQueue.indices.any { player.getMediaItemAt(it).mediaId != stagedQueue[it] }
+        ) return true
+        checkedTimeline = timeline
+        return false
+    }
+
+    private fun clearSnapshot() {
+        checkedTimeline = null
+        stagedQueue = emptyList()
+        stagedConfig = null
+    }
     private var fading = false
     private var fadeEndMs = 0L
     private var fadeSlackMs = 0L
@@ -73,16 +92,16 @@ class CrossfadeEngine(
 
     /** Begins watching [active] for the end of each track. Safe to call again to re-seat the pair. */
     fun start(active: ExoPlayer, standby: ExoPlayer) {
+        clearSnapshot()
         this.active = active
         this.standby = standby
         staged = false
         fading = false
         splice = null
-        handler.removeCallbacks(watcher)
         cancelTicks()
         active.volume = 1f
         active.pauseAtEndOfMediaItems = false
-        handler.post(watcher)
+        refreshWatcher()
     }
 
     /**
@@ -91,6 +110,7 @@ class CrossfadeEngine(
      * A prepared mix stays: it is keyed by pair, and a seek back before its start replays it, as on desktop.
      */
     fun abort() {
+        clearSnapshot()
         onMarker(null)
         val wasBusy = staged || fading || splice != null
         active?.removeListener(endWatcher)
@@ -113,6 +133,7 @@ class CrossfadeEngine(
     }
 
     fun release() {
+        clearSnapshot()
         mixer.release()
         active?.removeListener(endWatcher)
         handler.removeCallbacks(watcher)
@@ -133,8 +154,23 @@ class CrossfadeEngine(
     /** Frees the mixer's model memory; the next adaptive pair reloads it. */
     fun trimMemory() = mixer.trimMemory()
 
+    // Resume from Media3 and preference events instead of polling a paused
+    // or disabled player five times every second.
+    fun refreshWatcher() {
+        handler.removeCallbacks(watcher)
+        val player = active ?: return
+        if (!config().enabled) {
+            if (!fading && splice == null) {
+                if (staged) abort() else onMarker(null)
+            }
+            return
+        }
+        if (player.isPlaying) handler.post(watcher)
+    }
+
     private val watcher = object : Runnable {
         override fun run() {
+            if (active?.isPlaying != true) return
             handler.postDelayed(this, WATCH_INTERVAL_MS)
             tick()
         }
@@ -190,13 +226,27 @@ class CrossfadeEngine(
         val position = player.sourcePositionMs()
         if (position + STAGE_LEAD_SECONDS * 1000 < startMs) return
         // The standby copied the queue when staged; an edit since then would play the old one.
-        if (staged && player.queueMediaIds() != stagedQueue) {
+        if (staged && queueChanged(player)) {
             abort()
             return
         }
         val splicer = splicerFor(player) ?: return
-        val fade = splicer.fade ?: outgoingFade(startMs, durationMs, position)
-        if (!staged && !stage(player, fade)) return
+        val incoming = standby ?: return
+        val incomingSplicer = splicerFor(incoming) ?: return
+        if (!staged && !stage(player, incoming)) return
+        if (incoming.playerError != null || incoming.currentMediaItemIndex != player.nextMediaItemIndex) return
+        // Preserve the active player's natural boundary until the next deck can play.
+        val fade = splicer.fade ?: run {
+            if (durationMs - position <= WATCH_INTERVAL_MS) return
+            if (incoming.playbackState != Player.STATE_READY) {
+                armedThisTick = true
+                return
+            }
+            outgoingFade(startMs, durationMs, position).also {
+                incomingSplicer.fade = MixSplicer.Fade(0, it.durationUs, fadeIn = true)
+                player.pauseAtEndOfMediaItems = true
+            }
+        }
         // Armed seconds early, so the outgoing sink's first faded frames are already shaped.
         splicer.fade = fade
         armedThisTick = true
@@ -213,16 +263,11 @@ class CrossfadeEngine(
         return MixSplicer.Fade(from * 1000, window * 1000, fadeIn = false)
     }
 
-    /** Loads the next song paused on the standby, with its fade-in armed, so it starts on cue. */
-    private fun stage(outgoing: ExoPlayer, fade: MixSplicer.Fade): Boolean {
-        val incoming = standby ?: return false
-        val incomingSplicer = splicerFor(incoming) ?: return false
+    /** Loads the next song paused on the standby before arming either fade. */
+    private fun stage(outgoing: ExoPlayer, incoming: ExoPlayer): Boolean {
         val nextIndex = outgoing.nextMediaItemIndex
         if (nextIndex == C.INDEX_UNSET) return false
         val queue: List<MediaItem> = (0 until outgoing.mediaItemCount).map(outgoing::getMediaItemAt)
-        // The incoming player owns what plays next, so the outgoing one must not advance on its own.
-        outgoing.pauseAtEndOfMediaItems = true
-        incomingSplicer.fade = MixSplicer.Fade(0, fade.durationUs, fadeIn = true)
         incoming.pause()
         incoming.volume = 1f
         incoming.repeatMode = outgoing.repeatMode
@@ -231,6 +276,7 @@ class CrossfadeEngine(
         incoming.setMediaItems(queue, nextIndex, 0)
         incoming.prepare()
         stagedQueue = queue.map(MediaItem::mediaId)
+        checkedTimeline = null
         staged = true
         return true
     }
@@ -308,6 +354,7 @@ class CrossfadeEngine(
         staged = true
         armedThisTick = true
         stagedQueue = queue.map(MediaItem::mediaId)
+        checkedTimeline = null
         stagedConfig = config()
         splice = Splice(mix, player, incoming, outgoingSplicer, incomingSplicer, incomingStart)
         Log.i(TAG, "AdaptiveMix: plan ${current.title} -> ${next.title} | ${mix.log}")
@@ -318,9 +365,10 @@ class CrossfadeEngine(
         override fun run() {
             val s = splice ?: return
             val nextIndex = s.outgoing.nextMediaItemIndex
-            if (config() != stagedConfig || !config().enabled ||
+            val settings = config()
+            if (settings != stagedConfig || !settings.enabled ||
                 s.outgoing.repeatMode == Player.REPEAT_MODE_ONE ||
-                s.outgoing.queueMediaIds() != stagedQueue || nextIndex == C.INDEX_UNSET ||
+                nextIndex == C.INDEX_UNSET || queueChanged(s.outgoing) ||
                 !canCrossfadeTo(s.outgoing.getMediaItemAt(nextIndex).mediaId) ||
                 s.incoming.playerError != null || s.outgoing.playerError != null) {
                 abort()
@@ -389,6 +437,7 @@ class CrossfadeEngine(
 
     /** Swaps the decks' roles, moves the session, and empties the outgoing deck. */
     private fun handOff(outgoing: ExoPlayer, incoming: ExoPlayer) {
+        clearSnapshot()
         active = incoming
         standby = outgoing
         onMarker(null)
@@ -397,6 +446,7 @@ class CrossfadeEngine(
         outgoing.stop()
         outgoing.clearMediaItems()
         outgoing.pauseAtEndOfMediaItems = false
+        refreshWatcher()
     }
 
     /** The outgoing and incoming tracks of the transition about to happen. */
@@ -431,7 +481,7 @@ class CrossfadeEngine(
             val outgoing = active ?: return
             val incoming = standby ?: return
             // Fading into a stream that failed to load would just be a fade to silence.
-            if (incoming.playerError != null) {
+            if (incoming.playerError != null || incoming.playbackState == Player.STATE_BUFFERING) {
                 abort()
                 return
             }

@@ -112,6 +112,8 @@ fun SettingsScreen(
     downloadedBytes: Long = 0L,
     onDeleteAllDownloads: () -> Unit = {},
     onRefreshCacheSize: () -> Unit = {},
+    onResetMetrics: (() -> Unit)? = null,
+    resetMetricsOnAccount: Boolean = false,
 ) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.Home) }
     var connection by rememberSaveable { mutableStateOf<ConnectionService?>(null) }
@@ -197,7 +199,10 @@ fun SettingsScreen(
                             updateState = updateState,
                             onCheckForUpdates = onCheckForUpdates,
                         )
-                        SettingsPage.Accounts -> AccountSettingsPage(settings, auth, onSettings, onSignIn, onSwitchAccount, onSignOut)
+                        SettingsPage.Accounts -> AccountSettingsPage(
+                            settings, auth, onSettings, onSignIn, onSwitchAccount, onSignOut,
+                            onResetMetrics, resetMetricsOnAccount,
+                        )
                         SettingsPage.Lyrics -> LyricTranslationSection(settings, onSettings, labelIndex = 1)
                         SettingsPage.Audio -> AudioPage(settings, onSettings, openAdvanced)
                         SettingsPage.Appearance -> AppearancePage(settings, onSettings, onHomeLayout, openAdvanced)

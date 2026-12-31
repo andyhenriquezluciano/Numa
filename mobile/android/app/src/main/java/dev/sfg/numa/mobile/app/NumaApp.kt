@@ -36,6 +36,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,11 +44,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -99,7 +103,6 @@ fun NumaApp(viewModel: NumaViewModel) {
     val success by viewModel.success.collectAsStateWithLifecycle()
     val successAtTop by viewModel.successAtTop.collectAsStateWithLifecycle()
     val playerNoticeScene = rememberGlassScene(snapshotOnly = true)
-    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val transitionMarker by viewModel.transitionMarker.collectAsStateWithLifecycle()
     val nonMusicSegment = viewModel.nonMusicSegment.collectAsStateWithLifecycle()
     val nonMusicSkip = remember(viewModel) {
@@ -146,37 +149,43 @@ fun NumaApp(viewModel: NumaViewModel) {
     val isPhoneHome = route == Routes.HOME && !dev.sfg.numa.mobile.ui.foldable.usesWideHomeLayout()
     val artworkUnderStatusBar = isDetail || isPhoneHome
 
-    // When in an album / collection, sample the album cover's palette so the frosted glass
-    // reflects the album being viewed. Controls follow the playback queue independently.
-    val detailState by viewModel.detail.collectAsStateWithLifecycle()
-    val detailArtwork by viewModel.detailArtwork.collectAsStateWithLifecycle()
-    val collection = (detailState as? LoadState.Content)?.value
-    val detailArtistImages by viewModel.artistImages.collectAsStateWithLifecycle()
-    val artistPortrait = detailArtistImages?.portraitUrl?.takeIf { collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.ARTIST && it.isNotBlank() }
-    val resolvedDetailArtwork = artistPortrait ?: detailArtwork?.staticUrl?.takeIf { it.isNotBlank() }
-        ?: (detailState as? LoadState.Content)?.value?.artworkUrl.orEmpty()
-    val detailArtworkUrl = if (collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.PLAYLIST)
-        dev.sfg.numa.mobile.ui.components.rememberPlaylistBackdropSource(collection.id, resolvedDetailArtwork)
-        else resolvedDetailArtwork
-
     val accentTrack = playerPlayback.currentTrack ?: playerPlayback.queue.getOrNull(playerPlayback.currentIndex)
         ?: playerPlayback.queue.firstOrNull()
     val trackCoverUrl = playerPlayback.currentTrack?.let { dev.sfg.numa.mobile.artwork.trackArtworkUrl(it) }.orEmpty()
-    val activeCoverUrl = if (isDetail && !(settings.playlistSongBackground && collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.PLAYLIST && playerPlayback.currentTrack != null)) {
-        detailArtworkUrl
+    val activeCoverUrl = if (isDetail) {
+        val detailState by viewModel.detail.collectAsStateWithLifecycle()
+        val collection = (detailState as? LoadState.Content)?.value
+        if (collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.PLAYLIST &&
+            settings.playlistSongBackground && playerPlayback.currentTrack != null
+        ) {
+            trackCoverUrl
+        } else {
+            val detailArtwork by viewModel.detailArtwork.collectAsStateWithLifecycle()
+            val artistPortrait = if (collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.ARTIST) {
+                val images by viewModel.artistImages.collectAsStateWithLifecycle()
+                images?.portraitUrl?.takeIf { it.isNotBlank() }
+            } else null
+            val resolvedArtwork = artistPortrait ?: detailArtwork?.staticUrl?.takeIf { it.isNotBlank() }
+                ?: collection?.artworkUrl.orEmpty()
+            if (collection?.kind == dev.sfg.numa.mobile.model.CatalogKind.PLAYLIST) {
+                dev.sfg.numa.mobile.ui.components.rememberPlaylistBackdropSource(collection.id, resolvedArtwork)
+            } else resolvedArtwork
+        }
     } else {
         trackCoverUrl
     }
 
     // Sampled once here and handed to both the wash and the glass panes, so the cover the app is
     // tinted by and the cover its panes are tinted by can never disagree.
-    val backdropPalette = rememberArtworkPalette(activeCoverUrl)
+    // The full player interpolates its backdrop in its own draw pass. Avoid driving the
+    // whole navigation tree with the same color animation while that player covers it.
+    val backdropPalette = rememberArtworkPalette(activeCoverUrl, animate = !playerOpen)
     val accentArtworkUrl = accentTrack?.let { dev.sfg.numa.mobile.artwork.trackArtworkUrl(it) }.orEmpty()
     val trackAccent = when {
         accentTrack == null -> dev.sfg.numa.mobile.ui.theme.CanopyColors.Accent
         accentArtworkUrl == activeCoverUrl -> remember(backdropPalette.accent) { backdropPalette.accent.asTrackAccent() }
         else -> {
-            val sampledAccent = rememberArtworkPalette(accentArtworkUrl).accent
+            val sampledAccent = rememberArtworkPalette(accentArtworkUrl, animate = !playerOpen).accent
             remember(sampledAccent) { sampledAccent.asTrackAccent() }
         }
     }
@@ -213,6 +222,20 @@ fun NumaApp(viewModel: NumaViewModel) {
     val localLibraryUi = dev.sfg.numa.mobile.ui.components.rememberLocalLibraryUi(viewModel.localLibrary)
     // Bug reports float above navigation so a capture can wander off and come back.
     val supportUi = dev.sfg.numa.mobile.ui.support.rememberSupportUi()
+    var playerCoverage by remember { mutableStateOf<State<Boolean>?>(null) }
+    val playerCoversChrome = playerOpen && playerCoverage?.value == true
+    val behindPlayer = if (playerCoversChrome) {
+        Modifier.clearAndSetSemantics { hideFromAccessibility() }.drawWithContent { }
+    } else Modifier
+    // The hidden mini player still reports its bounds for the collapse transition.
+    // Hold its last visible inputs until it can be seen again.
+    val visibleReadout = remember { arrayOf(playerPlayback) }
+    val readoutPlayback = if (playerCoversChrome) visibleReadout[0] else playerPlayback
+    if (!playerCoversChrome) {
+        androidx.compose.runtime.SideEffect { visibleReadout[0] = playerPlayback }
+    }
+    val readoutMarker = playerMarker.takeUnless { playerCoversChrome }
+    val readoutMixProgress = playerPresentation.mixProgress.takeUnless { playerCoversChrome }
 
     val content: @Composable () -> Unit = {
         Scaffold(
@@ -229,7 +252,7 @@ fun NumaApp(viewModel: NumaViewModel) {
             // Everything the chrome floats over is recorded here, and only here. A pane cannot
             // blur a recording it is itself part of, which is why the pill and the bar were
             // lifted out of this box and into the overlay below.
-            Box(Modifier.fillMaxSize().glassSceneSource(if (playerOpen) null else glassScene)) {
+            Box(Modifier.fillMaxSize().then(behindPlayer).glassSceneSource(if (playerOpen) null else glassScene)) {
                 Box(Modifier.fillMaxSize().glassWashSource(if (playerOpen) null else glassScene)) {
                     CompositionLocalProvider(LocalGlassCapture provides GlassCapture.WASH) {
                         if (roseTheme) {
@@ -276,52 +299,30 @@ fun NumaApp(viewModel: NumaViewModel) {
 
             Box(Modifier.fillMaxSize()) {
                 val isFoldable = dev.sfg.numa.mobile.ui.foldable.isFoldableOrWideLayout()
-                if (!chromeHidden) {
-                    if (isFoldable) {
-                        dev.sfg.numa.mobile.ui.foldable.NumaNavigationRail(
-                            currentRoute = chromeRoute,
-                            onSelect = selectTopLevel,
-                            modifier = Modifier.align(Alignment.CenterStart),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(start = dev.sfg.numa.mobile.ui.foldable.FoldableNavRailWidth)
-                                .then(contentInset),
-                            contentAlignment = Alignment.BottomCenter,
-                        ) {
-                            CanopyReadout(
-                                dismissEnabled = !listeningParty.isActive,
-                                playback = playerPlayback,
-                                animatedArtworkEnabled = mediaMotion && settings.animatedArtwork && !playerOpen,
-                                transition = playerMarker,
-                                mixProgress = playerPresentation.mixProgress,
-                                modifier = Modifier
-                                    .padding(horizontal = 24.dp, vertical = 12.dp)
-                                    .onGloballyPositioned { readoutBounds = it.boundsInRoot() },
-                                onArtworkBounds = { readoutArtworkBounds = it },
-                                onOpen = { playerOpen = true },
-                                onToggle = viewModel::togglePlayback,
-                                onNext = viewModel::next,
-                                onPrevious = viewModel::previous,
-                                onClear = {
-                                    if (!viewModel.listeningParty.value.isActive) {
-                                        playerOpen = false
-                                        viewModel.clearQueue()
-                                    }
-                                },
+                Box(Modifier.fillMaxSize().then(behindPlayer)) {
+                    if (!chromeHidden) {
+                        if (isFoldable) {
+                            dev.sfg.numa.mobile.ui.foldable.NumaNavigationRail(
+                                currentRoute = chromeRoute,
+                                onSelect = selectTopLevel,
+                                modifier = Modifier.align(Alignment.CenterStart),
                             )
-                        }
-                    } else {
-                        Box(Modifier.fillMaxSize().then(contentInset)) {
-                            Column(modifier = Modifier.align(Alignment.BottomCenter)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = dev.sfg.numa.mobile.ui.foldable.FoldableNavRailWidth)
+                                    .then(contentInset),
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
                                 CanopyReadout(
                                     dismissEnabled = !listeningParty.isActive,
-                                    playback = playerPlayback,
+                                    playback = readoutPlayback,
                                     animatedArtworkEnabled = mediaMotion && settings.animatedArtwork && !playerOpen,
-                                    transition = playerMarker,
-                                    mixProgress = playerPresentation.mixProgress,
-                                    modifier = Modifier.onGloballyPositioned { readoutBounds = it.boundsInRoot() },
+                                    transition = readoutMarker,
+                                    mixProgress = readoutMixProgress,
+                                    modifier = Modifier
+                                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                                        .onGloballyPositioned { readoutBounds = it.boundsInRoot() },
                                     onArtworkBounds = { readoutArtworkBounds = it },
                                     onOpen = { playerOpen = true },
                                     onToggle = viewModel::togglePlayback,
@@ -334,27 +335,51 @@ fun NumaApp(viewModel: NumaViewModel) {
                                         }
                                     },
                                 )
-                                NumaBottomBar(chromeRoute, selectTopLevel)
+                            }
+                        } else {
+                            Box(Modifier.fillMaxSize().then(contentInset)) {
+                                Column(modifier = Modifier.align(Alignment.BottomCenter)) {
+                                    CanopyReadout(
+                                        dismissEnabled = !listeningParty.isActive,
+                                        playback = readoutPlayback,
+                                        animatedArtworkEnabled = mediaMotion && settings.animatedArtwork && !playerOpen,
+                                        transition = readoutMarker,
+                                        mixProgress = readoutMixProgress,
+                                        modifier = Modifier.onGloballyPositioned { readoutBounds = it.boundsInRoot() },
+                                        onArtworkBounds = { readoutArtworkBounds = it },
+                                        onOpen = { playerOpen = true },
+                                        onToggle = viewModel::togglePlayback,
+                                        onNext = viewModel::next,
+                                        onPrevious = viewModel::previous,
+                                        onClear = {
+                                            if (!viewModel.listeningParty.value.isActive) {
+                                                playerOpen = false
+                                                viewModel.clearQueue()
+                                            }
+                                        },
+                                    )
+                                    NumaBottomBar(chromeRoute, selectTopLevel)
+                                }
                             }
                         }
                     }
-                }
 
-                // Above the chrome so its scrim dims the bar too, below the player so a played
-                // result can still open the full-screen view.
-                SearchOverlayHost(
-                    open = searchOpen,
-                    onClose = { searchOpen = false },
-                    nav = navController,
-                    viewModel = viewModel,
-                    library = library,
-                    backdropArtworkUrl = playerPlayback.currentTrack?.artworkUrl.orEmpty(),
-                    backdropPlaying = playerPlayback.isPlaying && animateBackdrop,
-                    // These routes already draw this backdrop underneath.
-                    showBackdrop = route != Routes.HOME && route != Routes.SETTINGS && route != Routes.LIBRARY,
-                    onOpenPlayer = { playerOpen = true },
-                    modifier = Modifier.zIndex(40f),
-                )
+                    // Above the chrome so its scrim dims the bar too, below the player so a played
+                    // result can still open the full-screen view.
+                    SearchOverlayHost(
+                        open = searchOpen,
+                        onClose = { searchOpen = false },
+                        nav = navController,
+                        viewModel = viewModel,
+                        library = library,
+                        backdropArtworkUrl = playerPlayback.currentTrack?.artworkUrl.orEmpty(),
+                        backdropPlaying = playerPlayback.isPlaying && animateBackdrop,
+                        // These routes already draw this backdrop underneath.
+                        showBackdrop = route != Routes.HOME && route != Routes.SETTINGS && route != Routes.LIBRARY,
+                        onOpenPlayer = { playerOpen = true },
+                        modifier = Modifier.zIndex(40f),
+                    )
+                }
 
                 // Sibling of the padded content rather than a child of it: the player is
                 // edge-to-edge and draws its own insets, and it has to paint over the pill
@@ -363,6 +388,7 @@ fun NumaApp(viewModel: NumaViewModel) {
                     playerScene = playerNoticeScene,
                     open = playerOpen,
                     onOpenChange = { playerOpen = it },
+                    onCoverageChanged = { playerCoverage = it },
                     collapseBounds = readoutBounds,
                     collapseArtworkBounds = readoutArtworkBounds,
                     restingCoverBounds = playerCoverBounds,
@@ -401,10 +427,17 @@ fun NumaApp(viewModel: NumaViewModel) {
                     modifier = Modifier.align(if (successAtTop) Alignment.TopCenter else Alignment.Center).zIndex(101f),
                 )
 
-                dev.sfg.numa.mobile.ui.components.UpdateDialog(
-                    state = updateState,
+                dev.sfg.numa.mobile.ui.components.DownloadOverlays(
+                    downloads = viewModel.downloads,
+                    updates = viewModel.updateState,
                     onInstall = viewModel::installUpdate,
-                    onDismiss = viewModel::dismissUpdate,
+                    onDismissUpdate = viewModel::dismissUpdate,
+                    onPauseSongs = viewModel::pauseDownloads,
+                    onResumeSongs = viewModel::resumeDownloads,
+                    onStopSongs = { viewModel.cancelPendingDownloads() },
+                    onStopUpdate = viewModel::cancelUpdateDownload,
+                    scene = if (playerOpen) playerNoticeScene else glassScene,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).zIndex(90f),
                 )
             }
         }

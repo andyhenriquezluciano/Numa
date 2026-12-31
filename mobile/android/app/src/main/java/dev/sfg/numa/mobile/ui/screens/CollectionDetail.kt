@@ -113,10 +113,15 @@ internal fun CollectionDetailContent(
     var selectedIds by remember(detail.id) { mutableStateOf(emptySet<String>()) }
     val rose = currentRosePine()
     var selectionActions by remember(detail.id) { mutableStateOf(false) }
-    val selectedTracks = detail.tracks.filter { it.id in selectedIds }.distinctBy { it.id }
+    val selectedTracks = remember(detail.tracks, selectedIds) {
+        if (selectedIds.isEmpty()) emptyList()
+        else detail.tracks.filter { it.id in selectedIds }.distinctBy { it.id }
+    }
     fun toggleSelection(track: Track) { selectedIds = if (track.id in selectedIds) selectedIds - track.id else selectedIds + track.id }
     androidx.activity.compose.BackHandler(enabled = selectedIds.isNotEmpty()) { selectedIds = emptySet(); selectionActions = false }
-    androidx.compose.runtime.LaunchedEffect(detail.tracks) { selectedIds = selectedIds.intersect(detail.tracks.map { it.id }.toSet()) }
+    androidx.compose.runtime.LaunchedEffect(detail.tracks) {
+        if (selectedIds.isNotEmpty()) selectedIds = selectedIds.intersect(detail.tracks.mapTo(hashSetOf()) { it.id })
+    }
     var activeSectionSheet by remember { mutableStateOf<SectionSheetState?>(null) }
     var isSearching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -137,6 +142,14 @@ internal fun CollectionDetailContent(
     }
 
     val filteredTracks = rememberMatching(detail.tracks, searchQuery.takeIf { isSearching }.orEmpty(), Track::searchFields)
+    val isAlbum = detail.kind == CatalogKind.ALBUM
+    val albumTrackPositions = if (isAlbum && filteredTracks !== detail.tracks) {
+        remember(detail.tracks) {
+            buildMap {
+                detail.tracks.forEachIndexed { index, track -> putIfAbsent(track, index + 1) }
+            }
+        }
+    } else emptyMap()
 
     if (activeSectionSheet != null) {
         activeSectionSheet?.let { sheet ->
@@ -228,11 +241,13 @@ internal fun CollectionDetailContent(
                 }
 
                 if (filteredTracks.isNotEmpty()) {
-                    itemsIndexed(filteredTracks, key = { index, track -> "${track.id}_$index" }) { index, track ->
-                        val isAlbum = detail.kind == CatalogKind.ALBUM
+                    itemsIndexed(
+                        filteredTracks,
+                        key = { index, track -> "${track.id}_$index" },
+                        contentType = { _, _ -> "track" },
+                    ) { index, track ->
                         val isDownloaded = downloadedTrackIds.contains(track.id)
                         val isDownloading = downloadingTrackIds.contains(track.id)
-                        val originalIndex = detail.tracks.indexOf(track).takeIf { it >= 0 } ?: index
                         val rowModifier = Modifier
                             .animateItem(fadeInSpec = null)
                             .padding(horizontal = 8.dp)
@@ -240,7 +255,7 @@ internal fun CollectionDetailContent(
                         val trackRow: @Composable (Modifier) -> Unit = {
                             TrackRow(
                                 track = track,
-                                trackNumber = if (isAlbum) originalIndex + 1 else null,
+                                trackNumber = if (isAlbum) albumTrackPositions[track] ?: index + 1 else null,
                                 showArtwork = !isAlbum,
                                 parentArtist = if (isAlbum) detail.artist else "",
                                 showAlbum = false,

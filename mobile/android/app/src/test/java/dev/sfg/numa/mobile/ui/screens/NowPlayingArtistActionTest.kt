@@ -64,18 +64,19 @@ class NowPlayingArtistActionTest {
     }
 
     @Test
-    fun invalidAndDuplicateArtistsDoNotCreateExtraChoices() {
+    fun namedArtistsStaySelectableWithoutAnIdAndDuplicatesAreRemoved() {
         val track = Track(
             id = "track",
             title = "Solo",
             artist = "One",
             artists = listOf(
-                Artist("", "Missing"),
+                Artist("", "Guest"),
+                Artist("", " "),
                 Artist("UC1", "One"),
                 Artist("UC1", "One again"),
             ),
         )
 
-        assertEquals(listOf(Artist("UC1", "One")), selectableTrackArtists(track))
+        assertEquals(listOf(Artist("", "Guest"), Artist("UC1", "One")), selectableTrackArtists(track))
     }
 }

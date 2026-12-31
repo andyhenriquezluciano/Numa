@@ -13,9 +13,15 @@ crate-type = ["cdylib"]
 [dependencies]
 earmark = { path = "../earmark" }
 jni = "=0.21.1"
-# The desktop adaptive-mix worker's code, minus FFmpeg and WebGPU.
-numa-adaptive-mix = { path = "../numa-adaptive-mix", default-features = false, features = ["android"] }
-ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "api-24", "load-dynamic"] }
 # Player extraction for the QuickJS provider host, exported under its C names.
 numa-youtube-extractor = { path = "../numa-youtube-extractor" }
 serde_json = "1.0.145"
+
+[target.'cfg(target_os = "android")'.dependencies]
+numa-adaptive-mix = { path = "../numa-adaptive-mix", default-features = false, features = ["android"] }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "api-24", "load-dynamic"] }
+
+# Host tests must use the same linked ORT as the desktop worker. Cargo
+# unifies dependency features across all members of a workspace test run.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+numa-adaptive-mix = { path = "../numa-adaptive-mix" }

@@ -44,7 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import dev.sfg.numa.mobile.ui.screens.rememberMixTracks
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -274,14 +274,7 @@ private fun FoldableNowPlayingHero(
     val motion = track.animatedArtworkVerticalUrl.ifBlank { track.animatedArtworkUrl }
     val hasRichArtwork = currentRosePine() == null && animatedArtworkEnabled && motion.isNotBlank()
     val activeProgress = mixProgress ?: 0f
-    val incomingTrack = remember(playback.queue, transition?.incomingTrackId) {
-        val id = transition?.incomingTrackId
-        if (id.isNullOrBlank()) null else playback.queue.firstOrNull { it.id == id }
-    }
-    val outgoingTrack = remember(playback.queue, transition?.trackId, track) {
-        val id = transition?.trackId
-        if (id.isNullOrBlank()) track else playback.queue.firstOrNull { it.id == id } ?: track
-    }
+    val (incomingTrack, outgoingTrack) = rememberMixTracks(playback.queue, transition, track)
 
     Column(
         modifier = Modifier

@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import dev.sfg.numa.mobile.auth.AuthState
 import dev.sfg.numa.mobile.download.DownloadItem
-import dev.sfg.numa.mobile.download.DownloadStatus
 import dev.sfg.numa.mobile.library.isItemHidden
 import dev.sfg.numa.mobile.library.isPlaylistHidden
 import dev.sfg.numa.mobile.model.Artist
@@ -143,62 +142,25 @@ fun HomeScreen(
     var activeSectionSheet by remember { mutableStateOf<HomeSectionSheetState?>(null) }
 
     val playCatalogItem: (CatalogItem) -> Unit = { item ->
-        if (onPlayItem != null) {
-            onPlayItem(item)
-        } else if (onPlayCollection != null) {
-            when (item) {
-                is CatalogItem.Song -> onPlay(item.track)
-                is CatalogItem.Collection -> onPlayCollection(item.playlist.id, item.title)
-                is CatalogItem.Record -> onPlayCollection(item.album.id, item.title)
-                is CatalogItem.Performer -> onPlayCollection(item.artist.id, item.title)
-                is CatalogItem.Category -> onOpenDetail(item.stableId)
-            }
-        } else {
-            when (item) {
-                is CatalogItem.Song -> onPlay(item.track)
-                else -> onOpenDetail(item.stableId)
-            }
-        }
+        playHomeItem(item, onPlay, onOpenDetail, onPlayItem, onPlayCollection)
+    }
+    val openCatalogItem: (CatalogItem) -> Unit = { item -> openHomeItem(item, onPlay, onOpenDetail) }
+    HomeCatalogSheet(activeSectionSheet, onFetchSectionItems, onPlay, playCatalogItem, onOpenDetail) {
+        activeSectionSheet = null
     }
 
-    val openCatalogItem: (CatalogItem) -> Unit = { item ->
-        when (item) {
-            is CatalogItem.Song -> onPlay(item.track)
-            else -> onOpenDetail(item.stableId)
-        }
-    }
-
-    activeSectionSheet?.let { sheet ->
-        CatalogSectionBottomSheet(
-            title = sheet.title,
-            initialItems = sheet.initialItems,
-            browseId = sheet.browseId,
-            params = sheet.params,
-            onFetchFullItems = onFetchSectionItems,
-            onPlay = onPlay,
-            onPlayItem = playCatalogItem,
-            onOpen = onOpenDetail,
-            onDismiss = { activeSectionSheet = null },
-        )
-    }
-
-    val completedDownloads =
-        remember(downloads) {
-            downloads.filter { it.status == DownloadStatus.COMPLETED && it.filePath.isNotBlank() }
-        }
-    val downloadedTracks: List<Track> =
-        remember(completedDownloads) { completedDownloads.map { it.track } }
+    val downloadedTracks = remember(downloads) { completedTracks(downloads) }
     val effectiveOffline = isOffline
 
-    val offlinePlaylistItems = remember(downloadedTracks, downloadedTrackIds, library.savedPlaylists) {
+    val offlinePlaylistItems = if (!effectiveOffline) emptyList() else remember(downloadedTracks, downloadedTrackIds, library.savedPlaylists) {
         offlinePlaylistItems(downloadedTracks, downloadedTrackIds, library.savedPlaylists)
     }
-    val offlineArtistItems = remember(downloadedTracks, library.savedArtists) {
+    val offlineArtistItems = if (!effectiveOffline) emptyList() else remember(downloadedTracks, library.savedArtists) {
         offlineArtistItems(downloadedTracks, library.savedArtists)
     }
-    val offlineAlbumItems = remember(downloadedTracks) { offlineAlbumItems(downloadedTracks) }
-    val spotlight = remember(state, library) { discoverEntries(state, library) }
-    val quickGridItems = remember(library, state) {
+    val offlineAlbumItems = if (!effectiveOffline) emptyList() else remember(downloadedTracks) { offlineAlbumItems(downloadedTracks) }
+    val spotlight = if (effectiveOffline) emptyList() else remember(state, library) { discoverEntries(state, library) }
+    val quickGridItems = if (effectiveOffline) emptyList() else remember(library, state, onOpenDetail, openCatalogItem, playCatalogItem) {
         quickGridItems(library, state, onOpenDetail, openCatalogItem, playCatalogItem)
     }
 
@@ -419,13 +381,27 @@ internal fun OfflineHomeEmpty(onRefresh: () -> Unit) {
     )
 }
 
-private inline fun <reified T : CatalogItem> extractItemsOfKind(
-    state: LoadState<List<CatalogSection>>,
-    library: LibrarySnapshot? = null,
-): List<T> {
-    if (state !is LoadState.Content) return emptyList()
-    val items = state.value.flatMap { it.items }.filterIsInstance<T>()
-    return if (library != null) items.filterNot { library.isItemHidden(it) } else items
+@Composable
+internal fun HomeCatalogSheet(
+    sheet: HomeSectionSheetState?,
+    onFetchSectionItems: (suspend (String, String) -> List<CatalogItem>)?,
+    onPlay: (Track) -> Unit,
+    playCatalogItem: (CatalogItem) -> Unit,
+    onOpenDetail: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (sheet == null) return
+    CatalogSectionBottomSheet(
+        title = sheet.title,
+        initialItems = sheet.initialItems,
+        browseId = sheet.browseId,
+        params = sheet.params,
+        onFetchFullItems = onFetchSectionItems,
+        onPlay = onPlay,
+        onPlayItem = playCatalogItem,
+        onOpen = onOpenDetail,
+        onDismiss = onDismiss,
+    )
 }
 
 internal fun catalogItemBadge(item: CatalogItem): String =
@@ -454,10 +430,3 @@ internal fun catalogSubtitle(item: CatalogItem): String =
             .ifBlank { uiText("Playlists", "Listas de reproducción") }
         is CatalogItem.Category -> ""
     }
-
-private fun openItem(item: CatalogItem, play: (Track) -> Unit, detail: (String) -> Unit) {
-    when (item) {
-        is CatalogItem.Song -> play(item.track)
-        else -> detail(item.stableId)
-    }
-}

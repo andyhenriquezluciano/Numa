@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.sfg.numa.mobile.NumaGraph
 import dev.sfg.numa.connect.R
+import dev.sfg.numa.mobile.ui.text.uiText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,21 +63,14 @@ class DownloadForegroundService : Service() {
 
     private fun notification(progress: DownloadBatchProgress): android.app.Notification {
         val launch = packageManager.getLaunchIntentForPackage(packageName)
-        val title = "Música sin conexión"
-        val summary = if (progress.total == 0) "Preparando descargas…"
-            else "${progress.completed} / ${progress.total} canciones"
-        val detail = when {
-            progress.waitingForWifi > 0 && !progress.active -> "En espera de Wi-Fi"
-            progress.failed > 0 -> "${progress.failed} fallidas · ${progress.pending} pendientes"
-            progress.active -> "Descargando en segundo plano"
-            else -> "Descargas completadas"
-        }
+        val completed = progress.completed
+        val total = progress.total
+        val title = if (total == 0) uiText("Preparing downloads…", "Preparando descargas…")
+            else uiText("$completed of $total songs downloaded", "$completed de $total canciones descargadas")
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
-            .setContentText(summary)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$summary\n$detail"))
-            .setProgress(progress.total, progress.completed + progress.failed, progress.total == 0)
+            .setProgress(total, completed, total == 0)
             .setOnlyAlertOnce(true)
             .setOngoing(progress.active)
             .setAutoCancel(!progress.active)

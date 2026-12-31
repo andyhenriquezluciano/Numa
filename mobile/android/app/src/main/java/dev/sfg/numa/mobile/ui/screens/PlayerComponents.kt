@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.sfg.numa.mobile.model.PlaybackSnapshot
+import dev.sfg.numa.mobile.app.isMeaningfulPlaybackSource
 import dev.sfg.numa.mobile.ui.components.TrackActionsPopup
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
 
@@ -238,21 +239,21 @@ fun TrackInfoRow(
             contentKey = { it.id },
             transitionSpec = {
                 (androidx.compose.animation.fadeIn(
-                        androidx.compose.animation.core.tween(400, delayMillis = 60)
+                        androidx.compose.animation.core.tween(260)
                     ) +
                         androidx.compose.animation.slideInVertically(
-                            androidx.compose.animation.core.tween(400, delayMillis = 60)
+                            androidx.compose.animation.core.tween(260)
                         ) {
-                            it / 3
+                            it / 5
                         })
                     .togetherWith(
                         androidx.compose.animation.fadeOut(
-                            androidx.compose.animation.core.tween(200)
+                            androidx.compose.animation.core.tween(220)
                         ) +
                             androidx.compose.animation.slideOutVertically(
-                                androidx.compose.animation.core.tween(200)
+                                androidx.compose.animation.core.tween(220)
                             ) {
-                                -it / 3
+                                -it / 5
                             }
                     )
             },
@@ -359,9 +360,20 @@ fun PlayerBottomDestinations(
 }
 
 fun PlaybackSnapshot.playingFromLabel(): String {
-    val engagement =
-        Regex("\\b(?:plays?|views?|listeners?|subscribers?)\\b", RegexOption.IGNORE_CASE)
-    return contextTitle.takeIf { it.isNotBlank() && !engagement.containsMatchIn(it) }
-        ?: currentTrack?.album?.takeIf { it.isNotBlank() && !engagement.containsMatchIn(it) }
-        ?: uiText("Your Queue", "Tu cola")
+    if (sourcePlaylistId.isNotBlank() && contextTitle.isNotBlank()) return contextTitle
+    val source = contextTitle.takeIf { it.isMeaningfulPlaybackSource() }
+    return when (source) {
+        "Downloads" -> uiText("Downloads", "Descargas")
+        "Home" -> uiText("Home", "Inicio")
+        "Liked songs" -> uiText("Liked songs", "Música que te gusta")
+        "Your playlists" -> uiText("Your playlists", "Tus listas de reproducción")
+        "Your artists" -> uiText("Your artists", "Tus artistas")
+        "Your albums" -> uiText("Your albums", "Tus álbumes")
+        "Recently played" -> uiText("Recently played", "Reproducidas recientemente")
+        "Local files" -> uiText("Local files", "Archivos locales")
+        "Listening metrics" -> uiText("Listening metrics", "Métricas de escucha")
+        "Your queue" -> uiText("Your queue", "Tu cola")
+        else -> source ?: currentTrack?.album?.takeIf { it.isMeaningfulPlaybackSource() }
+            ?: uiText("Your Queue", "Tu cola")
+    }
 }

@@ -64,6 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,9 +72,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import dev.sfg.numa.mobile.model.PlaybackStatus
+import dev.sfg.numa.mobile.model.PlaybackSnapshot
 import dev.sfg.numa.mobile.model.RepeatMode
 import dev.sfg.numa.mobile.ui.theme.currentRosePine
+import kotlinx.coroutines.delay
 
 /**
  * Shuffle, previous, play, next, repeat. The three transport pills share the middle by weight,
@@ -81,10 +83,7 @@ import dev.sfg.numa.mobile.ui.theme.currentRosePine
  */
 @Composable
 fun PlayerTransportControls(
-    isPlaying: Boolean,
-    status: PlaybackStatus,
-    shuffle: Boolean,
-    repeatMode: RepeatMode,
+    playback: PlaybackSnapshot,
     localControls: Boolean,
     onToggle: () -> Unit,
     onPrevious: () -> Unit,
@@ -97,6 +96,8 @@ fun PlayerTransportControls(
     compact: Boolean = false,
     accent: Color = playbackAccent(),
 ) {
+    val shuffle = playback.shuffle
+    val repeatMode = playback.repeatMode
     val previousSource = remember { MutableInteractionSource() }
     val playSource = remember { MutableInteractionSource() }
     val nextSource = remember { MutableInteractionSource() }
@@ -137,8 +138,8 @@ fun PlayerTransportControls(
             )
             PlayPill(
                 accent = accent,
-                isPlaying = isPlaying,
-                isBuffering = status == PlaybackStatus.BUFFERING || status == PlaybackStatus.LOADING,
+                showsPause = playback.showsPause,
+                waitingForPlayback = playback.isLoadingAudio && playback.playWhenReady != false,
                 enabled = localControls,
                 interactionSource = playSource,
                 onClick = onToggle,
@@ -212,8 +213,8 @@ private fun TransportPill(
 @Composable
 private fun PlayPill(
     accent: Color,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
+    showsPause: Boolean,
+    waitingForPlayback: Boolean,
     enabled: Boolean,
     interactionSource: MutableInteractionSource,
     onClick: () -> Unit,
@@ -221,6 +222,13 @@ private fun PlayPill(
 ) {
     val rose = currentRosePine()
     val glyph = rose?.OnRose ?: accent.trackControlInk()
+    val prolongedWait by produceState(false, waitingForPlayback) {
+        value = false
+        if (waitingForPlayback) {
+            delay(650L)
+            value = true
+        }
+    }
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -231,7 +239,7 @@ private fun PlayPill(
         modifier = modifier.height(PILL_HEIGHT),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (isBuffering) {
+            if (waitingForPlayback && prolongedWait) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(25.dp),
                     color = glyph,
@@ -239,7 +247,7 @@ private fun PlayPill(
                 )
             } else {
                 AnimatedContent(
-                    targetState = isPlaying,
+                    targetState = showsPause,
                     transitionSpec = {
                         (fadeIn(tween(160)) + scaleIn(tween(240), initialScale = 0.5f)) togetherWith
                             (fadeOut(tween(120)) + scaleOut(tween(180), targetScale = 0.5f))

@@ -53,7 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import dev.sfg.numa.mobile.ui.screens.rememberMixTracks
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -136,14 +136,7 @@ internal fun FoldableNowPlayingSplit(
     val rose = currentRosePine()
     val hasRichArtwork = rose == null && animatedArtworkEnabled && motion.isNotBlank()
     val activeProgress = mixProgress ?: 0f
-    val incomingTrack = remember(playback.queue, transition?.incomingTrackId) {
-        val id = transition?.incomingTrackId
-        if (id.isNullOrBlank()) null else playback.queue.firstOrNull { it.id == id }
-    }
-    val outgoingTrack = remember(playback.queue, transition?.trackId, track) {
-        val id = transition?.trackId
-        if (id.isNullOrBlank()) track else playback.queue.firstOrNull { it.id == id } ?: track
-    }
+    val (incomingTrack, outgoingTrack) = rememberMixTracks(playback.queue, transition, track)
 
     Row(
         modifier = Modifier
@@ -347,7 +340,6 @@ internal fun FoldableNowPlayingSplit(
                                 songId = track.id,
                                 onSeek = onSeek,
                                 contentPadding = PaddingValues(vertical = 16.dp),
-                                accent = lyricAccent,
                             )
                             LoadState.Loading -> LyricsNotice(uiText("Finding lyrics…", "Buscando letras…"), isLoading = true, loadingHorizontalPadding = 0.dp)
                             is LoadState.Empty -> LyricsNotice(lyrics.message, icon = Icons.Rounded.MusicNote)

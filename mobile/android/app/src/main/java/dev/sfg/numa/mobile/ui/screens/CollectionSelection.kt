@@ -94,7 +94,9 @@ private fun BulkPlaylistPicker(tracks: List<Track>, onDismiss: () -> Unit, onDon
             graph.applicationScope.launch {
                 var added = 0
                 var failed = 0
-                chosen.filter { candidate -> playlist.tracks.none { it.id == candidate.id } }.forEach { track ->
+                val present = playlist.tracks.mapTo(hashSetOf()) { it.id }
+                for (track in chosen) {
+                    if (track.id in present) continue
                     runCatching {
                         if (isLocalPlaylistId(playlist.id)) graph.localLibrary.addToPlaylist(playlist.id, track.id)
                         else withContext(Dispatchers.IO) { graph.playlistActions.add(playlist.id, track) }

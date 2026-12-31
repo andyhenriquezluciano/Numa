@@ -21,6 +21,10 @@ package dev.sfg.numa.mobile.ui.screens
 
 import dev.sfg.numa.mobile.ui.text.uiText
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -47,6 +52,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -54,6 +60,7 @@ import dev.sfg.numa.mobile.ui.theme.currentRosePine
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -81,6 +88,11 @@ internal fun PhonePlayerBody(
     lyricAccent: Color,
     /** Set when the backdrop already shows motion artwork, so no framed cover is drawn. */
     hasRichArtwork: Boolean,
+    keepDepartingCover: Boolean,
+    expandedMotionEnabled: Boolean,
+    cachedMotionArtwork: (Track) -> Boolean?,
+    loadingArtwork: Painter?,
+    onArtworkReady: (Painter) -> Unit,
     animatedArtworkEnabled: Boolean,
     incomingTrack: Track?,
     outgoingTrack: Track,
@@ -130,7 +142,6 @@ internal fun PhonePlayerBody(
     onAutoplayEnabled: ((Boolean) -> Unit)?,
     smartCrossfade: Boolean,
     /** Where the controls start over short motion art, in the body's px; they spread below it. */
-    artworkSeam: Float? = null,
     /** Reports the px above the controls at their natural height, for the art to grow into. */
     onArtworkRoom: (Float?) -> Unit = {},
     onArtworkTop: (Float) -> Unit = {},
@@ -140,10 +151,20 @@ internal fun PhonePlayerBody(
     val onOpenAlbum = track.albumId.takeIf { it.isNotBlank() }
         ?.let { id -> onOpenCollection?.let { open -> { open(id) } } }
     val (previous, next) = playback.neighbours()
+    fun canPreviewSquare(neighbour: Track): Boolean =
+        !expandedMotionEnabled || (neighbour.animatedArtworkVerticalUrl.isBlank() &&
+            (neighbour.animatedArtworkUrl.isNotBlank() || neighbour.isLocal || cachedMotionArtwork(neighbour) == false))
+    val (squarePrevious, squareNext) = remember(previous, next, expandedMotionEnabled, cachedMotionArtwork) {
+        previous?.takeIf(::canPreviewSquare) to next?.takeIf(::canPreviewSquare)
+    }
+    var lastFramedPosition by remember { mutableStateOf<Pair<Track, Int>?>(null) }
+    if (!hasRichArtwork && !keepDepartingCover) {
+        SideEffect { lastFramedPosition = track to playback.currentIndex }
+    }
     val swipeEnabled = gesturesEnabled && canControl && panel == PlayerPanel.NONE
     var bodyTop by remember { mutableStateOf(0f) }
     var controlsTop by remember { mutableStateOf<Float?>(null) }
-    val artworkRoom = controlsTop?.takeIf { hasRichArtwork }?.minus(bodyTop)
+    val artworkRoom = controlsTop?.minus(bodyTop)
     LaunchedEffect(artworkRoom) { onArtworkRoom(artworkRoom) }
 
     Column(
@@ -179,6 +200,8 @@ internal fun PhonePlayerBody(
                 .onSizeChanged { if (hasRichArtwork) swipe.span = it.width.toFloat() }
                 .artworkSwipe(
                     swipe = swipe,
+                    trackId = track.id,
+                    queueIndex = playback.currentIndex,
                     enabled = swipeEnabled,
                     hasPrevious = previous != null,
                     hasNext = next != null,
@@ -191,7 +214,7 @@ internal fun PhonePlayerBody(
                         Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { onLiked() }) }
                     } else Modifier,
                 )
-                .then(if (queueOpen && currentRosePine() == null) Modifier.queueEdgeFade() else Modifier),
+                .then(if (queueOpen && currentRosePine() == null) Modifier.queueBottomFade() else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -219,7 +242,6 @@ internal fun PhonePlayerBody(
                         songId = track.id,
                         onSeek = onSeek,
                         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp),
-                        accent = lyricAccent,
                     )
 
                     LoadState.Loading -> LyricsNotice(uiText("Finding lyrics…", "Buscando letras…"), isLoading = true)
@@ -228,26 +250,43 @@ internal fun PhonePlayerBody(
                     LoadState.Idle -> LyricsNotice(uiText("Start a song to see its lyrics.", "Reproduce una canción para ver su letra."), icon = Icons.Rounded.MusicNote)
                 }
 
-                // Motion art fills the backdrop, which follows the same swipe on its own.
-                hasRichArtwork -> Unit
-
-                else -> SwipeableCover(
-                    swipe = swipe,
-                    previous = previous,
-                    next = next,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                else -> androidx.compose.animation.AnimatedVisibility(
+                    visible = !hasRichArtwork,
+                    enter = fadeIn(tween(ARTWORK_REVEAL_MS)) +
+                        scaleIn(tween(ARTWORK_REVEAL_MS), initialScale = 0.98f),
+                    exit = fadeOut(tween(ARTWORK_REVEAL_MS)),
                 ) {
-                    NowPlayingArtworkCard(
-                        track = track,
-                        incomingTrack = incomingTrack,
-                        outgoingTrack = outgoingTrack,
-                        transitionProgress = mixProgress,
-                        transitionStyle = transition?.style.orEmpty(),
-                        animatedArtworkEnabled = animatedArtworkEnabled,
-                        isPlaying = playback.isPlaying,
-                        onArtworkBounds = { onCoverBounds?.invoke(it) },
-                        instantTrackChange = swipe.handingOff,
-                    )
+                    // A video being prepared must never replace the departing frame
+                    // with its own square poster before it is revealed full bleed.
+                    val departing = lastFramedPosition.takeIf { hasRichArtwork || keepDepartingCover }
+                    val (framedTrack, framedIndex) = departing ?: (track to playback.currentIndex)
+                    SwipeableCover(
+                        swipe = swipe,
+                        current = framedTrack,
+                        queueIndex = framedIndex,
+                        previous = squarePrevious.takeIf { departing == null },
+                        next = squareNext.takeIf { departing == null },
+                        revealBackdropOnPrevious = previous != null && squarePrevious == null,
+                        revealBackdropOnNext = next != null && squareNext == null,
+                        departing = departing != null,
+                        fallbackArtwork = loadingArtwork,
+                        onCurrentArtworkReady = onArtworkReady.takeIf { departing == null },
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                    ) { loadingArtwork, onArtworkReady ->
+                        NowPlayingArtworkCard(
+                            track = framedTrack,
+                            incomingTrack = incomingTrack.takeIf { departing == null },
+                            outgoingTrack = outgoingTrack,
+                            transitionProgress = if (departing == null) mixProgress else 0f,
+                            transitionStyle = transition?.style.orEmpty(),
+                            animatedArtworkEnabled = animatedArtworkEnabled && departing == null,
+                            isPlaying = playback.isPlaying,
+                            onArtworkBounds = onCoverBounds.takeIf { departing == null },
+                            instantTrackChange = swipe.handingOff || departing != null,
+                            loadingArtwork = loadingArtwork,
+                            onArtworkReady = onArtworkReady,
+                        )
+                    }
                 }
             }
         }
@@ -287,11 +326,28 @@ internal fun PhonePlayerBody(
                 onOpenArtist = onOpenArtist,
                 showMenu = false,
             )
-            run {
-                val hasPeek = panel == PlayerPanel.NONE &&
-                    (lyrics as? LoadState.Content)?.value?.any { it.startMs != null } == true
-                if (hasPeek) LyricPeek(lyrics = lyrics, songId = track.id, onOpen = onLyricsPanel, modifier = Modifier.padding(top = 16.dp))
-                gap(if (hasPeek) 0.dp else 24.dp)
+            if (panel == PlayerPanel.NONE) {
+                val lineHeight = MaterialTheme.typography.bodyLarge.lineHeight
+                val peekHeight = with(LocalDensity.current) { lineHeight.toDp() * LYRIC_PEEK_MAX_LINES }
+                    .coerceAtLeast(44.dp)
+                // Reserve both dimensions while the lyrics load. The matching child
+                // uses the space already assigned to this box.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(peekHeight + 16.dp)
+                        .padding(top = 16.dp),
+                ) {
+                    LyricPeek(
+                        lyrics = lyrics,
+                        songId = track.id,
+                        accent = lyricAccent,
+                        onOpen = onLyricsPanel,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+            } else {
+                gap(24.dp)
             }
 
             PlayerControlStack(
@@ -327,15 +383,14 @@ internal fun PhonePlayerBody(
 
 internal val PhonePlayerBottomPadding = 20.dp
 
-/** Dissolves the queue into the header and title at either end. */
-private fun Modifier.queueEdgeFade(): Modifier = this
+/** Fade the queue into the track title without tinting its top controls. */
+private fun Modifier.queueBottomFade(): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
         drawRect(
             brush = Brush.verticalGradient(
-                0f to Color.Transparent,
-                0.08f to Color.Black,
+                0f to Color.Black,
                 0.88f to Color.Black,
                 1f to Color.Transparent,
             ),

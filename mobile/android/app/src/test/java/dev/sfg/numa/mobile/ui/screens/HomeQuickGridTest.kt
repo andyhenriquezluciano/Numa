@@ -1,5 +1,8 @@
 package dev.sfg.numa.mobile.ui.screens
 
+import dev.sfg.numa.mobile.model.Artist
+import dev.sfg.numa.mobile.model.Track
+import dev.sfg.numa.mobile.model.TransitionMarker
 import dev.sfg.numa.mobile.model.CatalogItem
 import dev.sfg.numa.mobile.model.CatalogSection
 import dev.sfg.numa.mobile.model.LibrarySnapshot
@@ -81,5 +84,29 @@ class HomeQuickGridTest {
         val items = quickGridItems(library, home, {}, {}, {})
         assertEquals(1, items.size)
         assertEquals("st_playlist:PL-new", items.first().id)
+    }
+
+    @Test fun featuredItemsKeepFeedOrderAndFillMissingSlotsFromSavedCollections() {
+        val saved = (0..6).map { Playlist("PL$it", "List $it", artworkUrl = "file-$it") }
+        val entries = listOf(saved[5], saved[5], saved[1], saved[2].copy(artworkUrl = ""))
+        val feed = LoadState.Content(listOf(CatalogSection("a", "A", entries.map { CatalogItem.Collection(it) })))
+        val result = featuredItems(feed, LibrarySnapshot(savedPlaylists = saved, hiddenPlaylistIds = setOf("PL1")))
+        assertEquals(listOf("PL5", "PL0", "PL2", "PL3", "PL4", "PL6"), result.map { it.stableId })
+    }
+
+    @Test fun offlineArtistsPreserveFirstCaseInsensitiveMatch() {
+        val artists = listOf(Artist("1", "ALFA", "first"), Artist("2", "Alfa", "second"))
+        val tracks = listOf(Track("song", "Song", "alfa", artworkUrl = "fallback"))
+        assertEquals("first", offlineArtistItems(tracks, artists).single().artworkUrl)
+    }
+
+    @Test fun playbackAndDetailActionsKeepPrecedenceOnBothLayouts() {
+        val item = CatalogItem.Collection(Playlist("album", "Selection"))
+        val calls = mutableListOf<String>()
+        playHomeItem(item, {}, { calls.add(it) }, { calls.add("custom") }, { _, _ -> calls.add("wrong") })
+        playHomeItem(item, {}, { calls.add(it) }, null, { id, title -> calls.add("$id/$title") })
+        playHomeItem(item, {}, { calls.add(it) }, null, null)
+        openHomeItem(CatalogItem.Song(Track("id", "Song", "Artist")), { calls.add(it.id) }, { calls.add("wrong") })
+        assertEquals(listOf("custom", "album/Selection", "album", "id"), calls)
     }
 }

@@ -112,3 +112,49 @@ data class DownloadItem(
         }
     }
 }
+
+/** Only active downloads can move between Wi-Fi wait and the ready queue. */
+internal fun DownloadItem.onNetworkChange(allowed: Boolean): DownloadItem? = when {
+    allowed && status == DownloadStatus.WAITING_FOR_WIFI -> copy(status = DownloadStatus.QUEUED)
+    !allowed && (status == DownloadStatus.QUEUED || status == DownloadStatus.DOWNLOADING) ->
+        copy(status = DownloadStatus.WAITING_FOR_WIFI)
+    else -> null
+}
+
+/** An explicit resume/cancel can recover audio saved before the extras finished. */
+internal fun DownloadItem.acceptsUpdate(next: DownloadItem, restoreCompleted: Boolean): Boolean = when {
+    this == next || track.id != next.track.id -> false
+    status == DownloadStatus.PAUSED -> restoreCompleted && next.isFinished
+    status == DownloadStatus.WAITING_FOR_WIFI && next.status == DownloadStatus.DOWNLOADING -> false
+    else -> true
+}
+
+/** State used by the ID sets and batch counters, independent of byte progress or artwork. */
+internal fun DownloadItem.sameDownloadState(other: DownloadItem): Boolean =
+    status == other.status && (status != DownloadStatus.COMPLETED || filePath.isBlank() == other.filePath.isBlank())
+
+internal fun unusedArtworkUrls(removed: Collection<DownloadItem>, remaining: Collection<DownloadItem>): Set<String> {
+    val urls = mutableSetOf<String>()
+    for (item in removed) {
+        if (item.cachedAnimatedArtworkUrl.isNotBlank()) urls.add(item.cachedAnimatedArtworkUrl)
+        if (item.cachedAnimatedArtworkVerticalUrl.isNotBlank()) urls.add(item.cachedAnimatedArtworkVerticalUrl)
+    }
+    for (item in remaining) {
+        if (urls.isEmpty()) break
+        urls.remove(item.cachedAnimatedArtworkUrl)
+        urls.remove(item.cachedAnimatedArtworkVerticalUrl)
+    }
+    return urls
+}
+
+internal fun downloadCandidates(
+    tracks: List<Track>,
+    current: Map<String, DownloadItem>,
+): List<Track> {
+    val seen = HashSet<String>()
+    return tracks.filter { track ->
+        if (track.id.isBlank() || track.isLocal || !seen.add(track.id)) return@filter false
+        val item = current[track.id]
+        item == null || (!item.isDownloading && item.completedFileOrNull() == null)
+    }
+}

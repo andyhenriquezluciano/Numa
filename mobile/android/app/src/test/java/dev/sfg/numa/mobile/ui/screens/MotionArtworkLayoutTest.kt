@@ -20,6 +20,15 @@ class MotionArtworkLayoutTest {
         assertEquals(1500f, frame.height * 0.88f, 0.001f)
     }
 
+    @Test fun expandedPhoneFillsFromTheTopAndLimitsCropForSquareFallbacks() {
+        val portrait = motionArtworkFrame(0.75f, 1080f, 2400f, 220f, 1500f)
+        val square = motionArtworkFrame(1f, 1080f, 2400f, 220f, 1500f, limitSquareCrop = true)
+        assertEquals(1500f, portrait.height * 0.88f, 0.001f)
+        assertEquals(0f, square.top, 0f)
+        assertEquals(1080f, square.width, 0f)
+        assertEquals(1544.4f, square.height, 0.001f)
+    }
+
     @Test fun tallArtAndLandscapeStayInsideTheScreen() {
         assertEquals(2400f, motionArtworkFrame(0.3f, 1080f, 2400f, 220f, 1500f).height, 0f)
         val landscape = motionArtworkFrame(0.75f, 2400f, 1080f, 100f, 700f)

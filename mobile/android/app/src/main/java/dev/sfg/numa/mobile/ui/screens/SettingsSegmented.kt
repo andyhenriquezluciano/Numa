@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -27,6 +28,7 @@ internal fun <T> SettingsSegmented(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     isEnabled: (T) -> Boolean = { true },
+    segmentShape: Shape? = null,
 ) {
     BoxWithConstraints(modifier.padding(top = 16.dp).fillMaxWidth()) {
         val fontScale = LocalDensity.current.fontScale
@@ -39,8 +41,8 @@ internal fun <T> SettingsSegmented(
                         val active = value == selected
                         val enabled = isEnabled(value)
                         Box(Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
-                            .desktopButtonSurface()
-                            .background(if (active) SettingsStyle.Selected else Color.Transparent, CircleShape)
+                            .desktopButtonSurface(segmentShape)
+                            .background(if (active) SettingsStyle.Selected else Color.Transparent, segmentShape ?: CircleShape)
                             .clickable(enabled = enabled, role = Role.RadioButton) { onSelect(value) }
                             .alpha(if (enabled) 1f else 0.4f)
                             .padding(horizontal = 9.dp, vertical = 10.dp),

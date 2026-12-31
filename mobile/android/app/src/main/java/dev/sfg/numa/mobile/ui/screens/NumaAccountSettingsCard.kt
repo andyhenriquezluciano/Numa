@@ -30,21 +30,29 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sfg.numa.mobile.auth.NumaAccountService
+import dev.sfg.numa.mobile.ui.glass.GlassAlertDialog
+import dev.sfg.numa.mobile.ui.theme.CanopyColors
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun NumaAccountSettingsCard() {
+fun NumaAccountSettingsCard(
+    onResetMetrics: (() -> Unit)? = null,
+    resetMetricsOnAccount: Boolean = false,
+) {
     val context = LocalContext.current
     val account = remember { NumaAccountService.get(context) }
     val state by account.state.collectAsStateWithLifecycle()
@@ -81,30 +89,75 @@ fun NumaAccountSettingsCard() {
             state.signedIn -> {
                 SettingsPill(uiText("Sign out", "Cerrar sesión"), onClick = account::signOut,
                     modifier = Modifier.fillMaxWidth(), destructive = true)
-                Spacer(Modifier.height(20.dp))
-                Text(uiText("Devices", "Dispositivos"), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                if (state.loadingDevices && state.devices.isEmpty()) {
-                    Text(uiText("Loading devices…", "Cargando dispositivos…"), style = MaterialTheme.typography.bodySmall)
-                }
-                state.devices.forEach { device ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text(device.name + if (device.current) uiText(" · This device", " · Este dispositivo") else "")
-                            val lastSeen = DateFormat.getDateInstance().format(Date(device.lastSeenAt * 1000))
-                            Text(uiText("${device.platform} · Last seen $lastSeen", "${device.platform} · Última conexión: $lastSeen"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (!device.current) {
-                            SettingsPill(uiText("Remove", "Eliminar"), onClick = { account.removeDevice(device) })
-                        }
-                    }
-                }
             }
             else -> SettingsPill(uiText("Sign in with Google", "Iniciar sesión con Google"), onClick = account::signIn,
                 modifier = Modifier.fillMaxWidth())
         }
+        if (onResetMetrics != null) {
+            Spacer(Modifier.height(12.dp))
+            val enabled = !state.signingIn && (!state.signedIn || resetMetricsOnAccount)
+            androidx.compose.runtime.key(state.userId, enabled) {
+                ResetMetricsAction(resetMetricsOnAccount, enabled, onResetMetrics)
+            }
+            if (state.signedIn && !resetMetricsOnAccount) {
+                Spacer(Modifier.height(8.dp))
+                RowSubtitle(uiText("Sync your NÜMA account to enable the reset.",
+                    "Sincroniza tu cuenta de NÜMA para habilitar el reinicio."))
+            }
+        }
+        if (state.signedIn) {
+            Spacer(Modifier.height(20.dp))
+            Text(uiText("Devices", "Dispositivos"), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            if (state.loadingDevices && state.devices.isEmpty()) {
+                Text(uiText("Loading devices…", "Cargando dispositivos…"), style = MaterialTheme.typography.bodySmall)
+            }
+            state.devices.forEach { device ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(device.name + if (device.current) uiText(" · This device", " · Este dispositivo") else "")
+                        val lastSeen = DateFormat.getDateInstance().format(Date(device.lastSeenAt * 1000))
+                        Text(uiText("${device.platform} · Last seen $lastSeen", "${device.platform} · Última conexión: $lastSeen"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (!device.current) {
+                        SettingsPill(uiText("Remove", "Eliminar"), onClick = { account.removeDevice(device) })
+                    }
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun ResetMetricsAction(resetOnAccount: Boolean, enabled: Boolean, onReset: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    val cancel = { confirming = false }
+    SettingsPill(
+        label = uiText("Reset listening stats", "Reiniciar estadísticas"),
+        onClick = { confirming = true },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (confirming) GlassAlertDialog(
+        onDismissRequest = cancel,
+        title = { Text(uiText("Reset listening stats?", "¿Reiniciar las estadísticas?")) },
+        text = { Text(if (resetOnAccount) uiText(
+            "Stats will reset on all devices using this NÜMA account when they sync. Your playlists and listening history are kept.",
+            "Las estadísticas se reiniciarán al sincronizar los dispositivos que usen esta cuenta de NÜMA. Se conservarán tus listas y tu historial.",
+        ) else uiText(
+            "Stats will start at zero with new listens on this phone. Your history and synced library are kept.",
+            "Las estadísticas empezarán en cero y contarán las escuchas nuevas de este teléfono. Se conservarán tu historial y tu biblioteca sincronizada.",
+        )) },
+        dismissButton = {
+            TextButton(onClick = cancel) { Text(uiText("Cancel", "Cancelar")) }
+        },
+        confirmButton = {
+            TextButton(onClick = { cancel(); onReset() }) {
+                Text(uiText("Reset", "Reiniciar"), color = CanopyColors.Danger)
+            }
+        },
+    )
 }

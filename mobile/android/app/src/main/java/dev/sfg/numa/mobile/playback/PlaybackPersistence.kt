@@ -119,5 +119,3 @@ private fun Player.reorderUpcoming(order: List<MediaItem>) {
         if (source != null && source != target) moveMediaItem(source, target)
     }
 }
-
-internal fun Player.queueMediaIds(): List<String> = (0 until mediaItemCount).map { getMediaItemAt(it).mediaId }

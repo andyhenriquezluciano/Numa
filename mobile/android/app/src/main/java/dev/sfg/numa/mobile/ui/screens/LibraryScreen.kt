@@ -66,6 +66,7 @@ fun LibraryScreen(
     downloadingTrackIds: Set<String> = emptySet(),
     totalBytesUsed: Long = 0L,
     onPlay: (Track) -> Unit,
+    onPlayDownloads: (List<Track>, Int) -> Unit,
     onPlayNext: ((Track) -> Unit)?,
     onAddToQueue: ((Track) -> Unit)?,
     onOpenDetail: (String) -> Unit,
@@ -78,11 +79,12 @@ fun LibraryScreen(
     youtubeAvailable: Boolean = false,
     onCreateYouTubePlaylist: (String) -> Unit = {},
     loading: Boolean = false,
+    metricsLibrary: LibrarySnapshot = library,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var metricsPeriod by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(dev.sfg.numa.mobile.model.MetricsPeriod.ALL) }
-    var expandedMetrics by androidx.compose.runtime.saveable.rememberSaveable(metricsPeriod, searchQuery) {
-        mutableStateOf(emptyList<String>())
+    var metricsSection by androidx.compose.runtime.saveable.rememberSaveable(filter, metricsPeriod, searchQuery) {
+        mutableStateOf<MetricsSection?>(null)
     }
     val searching = searchQuery.isNotBlank()
     val waitingForContent = loading && when (filter) {
@@ -106,8 +108,8 @@ fun LibraryScreen(
         }
         else -> emptyList()
     }
-    val report = if (filter == LibraryFilter.METRICS) remember(library, metricsPeriod) {
-        library.listeningReport(metricsPeriod)
+    val report = if (filter == LibraryFilter.METRICS) remember(metricsLibrary, metricsPeriod) {
+        metricsLibrary.listeningReport(metricsPeriod)
     } else null
     val tracks = when (filter) {
         LibraryFilter.SONGS -> library.likedTracks
@@ -128,6 +130,13 @@ fun LibraryScreen(
             }
         }
     } else emptyList()
+    if (report != null) metricsSection?.let { section ->
+        MetricsRankingSheet(
+            section, library, report, visibleTracks,
+            onPlay = onPlay, onOpen = onOpenDetail, onDismiss = { metricsSection = null },
+        )
+    }
+    val downloadSections = remember(visibleDownloads) { DownloadSections(visibleDownloads) }
     val browse = { onOpenDetail(NEW_RELEASES_ID) }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     val columns = ((maxWidth.value - 16) / 180).toInt().coerceIn(2, 6)
@@ -162,9 +171,7 @@ fun LibraryScreen(
             }
         } else when (filter) {
             LibraryFilter.METRICS -> listeningMetrics(library, checkNotNull(report), visibleTracks, searchQuery, onPlay, metricsPeriod, { metricsPeriod = it }, onOpenDetail,
-                expandedMetrics, { section ->
-                    expandedMetrics = if (section in expandedMetrics) expandedMetrics - section else expandedMetrics + section
-                })
+                onShowMore = { metricsSection = it })
             LibraryFilter.PLAYLISTS -> collections(
                 uiText("Your playlists", "Tus listas"),
                 visibleCollections,
@@ -259,9 +266,9 @@ fun LibraryScreen(
             }
             LibraryFilter.DOWNLOADS -> {
                 downloadsList(
-                    downloads = visibleDownloads,
+                    sections = downloadSections,
                     totalBytesUsed = totalBytesUsed,
-                    onPlay = onPlay,
+                    onPlay = onPlayDownloads,
                     onRemoveDownload = { id -> onRemoveDownloadTrack?.invoke(id) },
                 )
             }

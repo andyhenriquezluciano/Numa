@@ -79,19 +79,16 @@ class DownloadStore(
     }
 
     /** Save or update a download record. */
-    fun save(item: DownloadItem) = synchronized(lock) {
-        val current = loadAll().toMutableMap()
-        current[item.track.id] = item
-        writeIndex(current.values.toList())
-    }
+    fun save(item: DownloadItem) = saveAll(listOf(item))
 
-    /** Save multiple download records. */
+    /** Publish one snapshot and write the index once per batch. */
     fun saveAll(items: List<DownloadItem>) = synchronized(lock) {
-        val current = loadAll().toMutableMap()
-        for (item in items) {
-            current[item.track.id] = item
-        }
-        writeIndex(current.values.toList())
+        if (items.isEmpty()) return@synchronized
+        val previous = loadAll()
+        if (!indexWriteFailed && items.all { previous[it.track.id] == it }) return@synchronized
+        val current = previous.toMutableMap()
+        items.associateByTo(current) { it.track.id }
+        writeIndex(current)
     }
 
     /** Remove a download entry and delete its file from disk. */
@@ -111,7 +108,7 @@ class DownloadStore(
                 File(dir, "$safe.tmp").delete()
             }
         }
-        writeIndex(current.values.toList())
+        if (removed > 0 || indexWriteFailed) writeIndex(current)
         removed
     }
 
@@ -292,15 +289,17 @@ class DownloadStore(
         return downloadDir
     }
 
-    private fun writeIndex(items: List<DownloadItem>) {
-        cachedIndex = items.associateBy { it.track.id }
-        runCatching {
+    private var indexWriteFailed = false
+
+    private fun writeIndex(items: Map<String, DownloadItem>) {
+        cachedIndex = items
+        indexWriteFailed = runCatching {
             val array = JSONArray()
-            for (item in items) {
+            for (item in items.values) {
                 array.put(item.toJson())
             }
             val tempIndex = File(downloadDir, "$INDEX_FILE_NAME.tmp")
-            tempIndex.writeText(array.toString(2))
+            tempIndex.writeText(array.toString())
             try {
                 java.nio.file.Files.move(
                     tempIndex.toPath(),
@@ -317,7 +316,7 @@ class DownloadStore(
             }
         }.onFailure {
             Log.e(TAG, "Failed to write downloads index", it)
-        }
+        }.isFailure
     }
 
     companion object {

@@ -260,6 +260,7 @@ internal fun SettingsPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     destructive: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val rose = currentRosePine()
     val shape = if (rose == null) MaterialTheme.shapes.small else MaterialTheme.shapes.medium
@@ -277,6 +278,7 @@ internal fun SettingsPill(
     } else null
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = shape,
         color = fill,
         border = border,
@@ -288,7 +290,11 @@ internal fun SettingsPill(
             Text(
                 settingsText(label),
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                color = if (destructive) CanopyColors.Danger else SettingsStyle.Title,
+                color = when {
+                    !enabled -> SettingsStyle.Title.copy(alpha = 0.5f)
+                    destructive -> CanopyColors.Danger
+                    else -> SettingsStyle.Title
+                },
             )
         }
     }

@@ -90,15 +90,19 @@ fun JSONObject.providerTrack(): Track? {
     val id = text("id")
     if (id.isEmpty() || optBoolean("unplayable")) return null
     val names = strings("artists").ifEmpty { listOfNotNull(text("artist").takeIf(String::isNotEmpty)) }
-    val ids = strings("artistBrowseIds")
-    val artists = names.mapIndexed { index, name -> Artist(ids.getOrElse(index) { "" }, name) }
+    val ids = optJSONArray("artistBrowseIds")
+    // Legacy responses can compact missing IDs. A shorter list has no reliable credit alignment.
+    val artists = names.mapIndexed { index, name ->
+        val id = if (ids?.length() == names.size && !ids.isNull(index)) ids.optString(index).trim() else ""
+        Artist(id, name)
+    }
     return Track(
         id = id,
         title = text("title").ifEmpty { "Untitled" },
         artist = names.joinToString(", "),
         album = text("album"),
         albumId = text("albumId"),
-        artistId = ids.firstOrNull().orEmpty(),
+        artistId = artists.firstOrNull()?.id.orEmpty(),
         artworkUrl = text("thumbnail"),
         durationMs = (optDouble("durationSeconds", 0.0).takeIf(Double::isFinite) ?: 0.0).times(1000).toLong(),
         explicit = optBoolean("explicit"),

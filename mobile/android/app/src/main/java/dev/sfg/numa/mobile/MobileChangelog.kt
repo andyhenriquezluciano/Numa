@@ -29,20 +29,20 @@ object MobileChangelog {
     val CURRENT_RELEASE_NOTES: String
         get() = dev.sfg.numa.mobile.ui.text.uiText(
             """
-            ### What's new
-            - Crystal matches controls and icons to the song's artwork.
-            - Best Mix is available from playlists. Turning off Best Mix or Shuffle restores alphabetical queue order.
-            - Lyrics follow vocals more closely.
-            - Loading placeholders match the playlist and lyrics layouts.
-            - Cover cropping has a larger preview and a grid.
+            ### Android
+            - **Downloads queue.** Selecting a song queues the completed downloads in list order and starts with the song you picked.
+            - **Artwork while scrolling.** Home and playlist rows appear immediately when you scroll quickly. Thumbnails load at a size suited to the display.
+            - **Lighter visuals when your phone warms up.** NÜMA uses a lighter animated cover variant when available and reduces background rendering work.
+            - **More reliable playback.** Standard crossfade waits for the next song to be ready, and audio gets priority when it needs to buffer. Track changes and artwork swipes are also smoother in lock mode.
+            - **Playback source.** The player shows the source playlist name and displays “Descargas” when the app is set to Spanish.
             """.trimIndent(),
             """
-            ### Novedades
-            - Cristal adapta los controles y los iconos al color de la canción.
-            - Mejor mezcla se activa desde la lista. Al salir de ese modo o de Aleatorio, la cola vuelve al orden alfabético.
-            - Las letras siguen más de cerca la voz.
-            - Los esqueletos de carga coinciden con el diseño de las listas y las letras.
-            - Recortar carátulas es más fácil con una vista más grande y una cuadrícula.
+            ### Android
+            - **Cola de Descargas.** Al elegir una canción, la cola incluye las descargas completadas en el orden de la lista y empieza en la que elegiste.
+            - **Carátulas al desplazarte.** Las filas de Inicio y de las listas aparecen enseguida al deslizar rápido. Las miniaturas se cargan al tamaño adecuado para la pantalla.
+            - **Menor carga visual cuando el teléfono se calienta.** NÜMA adapta la calidad de las carátulas animadas cuando hay una variante más ligera y reduce el trabajo del fondo.
+            - **Reproducción más estable.** El fundido estándar espera a que la siguiente canción esté lista y el audio tiene prioridad cuando necesita cargar más datos. También mejoró la fluidez al cambiar de canción o deslizar la carátula en modo bloqueo.
+            - **Origen de reproducción.** El reproductor muestra el nombre de la lista de origen y «Descargas» cuando la aplicación está en español.
             """.trimIndent(),
         )
 }

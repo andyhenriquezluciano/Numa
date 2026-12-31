@@ -26,11 +26,44 @@ internal class SyncJournal(context: Context) {
         owner = id; data = read(file(id))
         if (!data.has("client")) data.put("client", UUID.randomUUID().toString())
         if (adopt && !data.has("counters")) data.put("counters", unclaimed.optJSONObject("counters") ?: JSONObject())
+        if (adopt && !data.has("localMetrics")) {
+            unclaimed.optJSONObject("localMetrics")?.let { data.put("localMetrics", it) }
+        }
         identity.put("owner", id); write(install, identity); save()
         return if (adopt) local else data.optJSONObject("snapshot")?.let(LibraryBackupCodec::decode) ?: LibrarySnapshot()
     }
-    @Synchronized fun record(id: String, ms: Long, listen: Boolean) {
-        data.put("counters", counters().record(id, ms, listen).json()); save()
+    @Synchronized fun record(id: String, ms: Long, listen: Boolean, localMs: Long): SyncCounters? {
+        val local = localMetrics()?.let { if (listen || localMs > 0) it.record(id, localMs, listen) else it }
+        data.put("counters", counters().record(id, ms, listen).json())
+        local?.let { data.put("localMetrics", it.json()) }
+        save()
+        return local
+    }
+    @Synchronized fun localMetrics() = data.optJSONObject("localMetrics")?.let(SyncCounters::read)
+    @Synchronized fun metricsResetAt() = data.optLong("metricsResetAt")
+    @Synchronized fun supportsMetricsReset() = data.optBoolean("supportsMetricsReset")
+    @Synchronized fun pendingMetricsReset() = data.optString("pendingMetricsReset")
+    @Synchronized fun queueMetricsReset() {
+        if (pendingMetricsReset().isNotEmpty()) return
+        data.put("pendingMetricsReset", UUID.randomUUID().toString())
+        try {
+            save()
+        } catch (error: Exception) {
+            data.remove("pendingMetricsReset")
+            throw error
+        }
+    }
+    @Synchronized fun resetLocalMetrics(): SyncCounters {
+        val previous = data.optJSONObject("localMetrics")
+        val empty = SyncCounters()
+        data.put("localMetrics", empty.json())
+        try {
+            save()
+        } catch (error: Exception) {
+            data.put("localMetrics", previous)
+            throw error
+        }
+        return empty
     }
     @Synchronized fun counters() = SyncCounters.read(data.optJSONObject("counters") ?: JSONObject())
     @Synchronized fun base() = JSONObject((data.optJSONObject("base") ?: JSONObject()).toString())
@@ -41,8 +74,20 @@ internal class SyncJournal(context: Context) {
     @Synchronized fun migrationVersion() = data.optLong("migration")
     @Synchronized fun migrate() { data.put("migration", data.optLong("migration") + 1); save() }
     @Synchronized fun acknowledged() = SyncCounters.read(data.optJSONObject("acknowledged") ?: JSONObject())
-    @Synchronized fun complete(remote: JSONObject, local: LibrarySnapshot, sent: SyncCounters, migration: Long) {
-        data.put("base", remote).put("snapshot", LibraryBackupCodec.encode(local)).put("acknowledged", sent.json()).put("migrated", migration); save()
+    @Synchronized fun complete(remote: JSONObject, local: LibrarySnapshot, sent: SyncCounters, migration: Long,
+        resetAt: Long, resetApplied: String, resetSupported: Boolean) {
+        val next = JSONObject()
+        data.keys().forEach { next.put(it, data.get(it)) }
+        next.put("base", remote).put("snapshot", LibraryBackupCodec.encode(local))
+            .put("acknowledged", sent.json()).put("migrated", migration)
+            .put("supportsMetricsReset", resetSupported)
+        if (resetAt > metricsResetAt()) {
+            next.put("counters", sent.json()).put("metricsResetAt", resetAt)
+            next.remove("localMetrics")
+        }
+        if (resetApplied.isNotEmpty() && resetApplied == pendingMetricsReset()) next.remove("pendingMetricsReset")
+        write(file(owner), next)
+        data = next
     }
     fun accountDirectory(id: String) = File(directory, accountKey(id)).apply { mkdirs() }
     private fun save() = write(file(owner), data)
